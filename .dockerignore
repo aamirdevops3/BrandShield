@@ -1,0 +1,11 @@
+node_modules
+dist
+**/dist
+server/data
+server/storage
+server/storage-test
+.env
+.env.local
+.git
+coverage
+*.log

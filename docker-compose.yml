@@ -1,0 +1,21 @@
+services:
+  app:
+    build: .
+    image: brandshield-mvp
+    container_name: brandshield
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      APP_ORIGIN: ${APP_ORIGIN:-http://localhost:4000}
+      SERVE_WEB: "true"
+    volumes:
+      - brandshield-data:/app/data
+      - brandshield-storage:/app/storage
+
+volumes:
+  brandshield-data:
+  brandshield-storage:

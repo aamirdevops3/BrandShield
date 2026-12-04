@@ -1,0 +1,35 @@
+{
+  "name": "brandshield",
+  "version": "0.1.0",
+  "private": true,
+  "description": "BrandShield - multi-tenant clothing brand protection SaaS (MVP vertical slice)",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev-with-tunnel.mjs",
+    "dev:app": "concurrently -k -n api,web -c cyan,green \"npm:dev:server\" \"npm:dev:web\"",
+    "dev:server": "npm run dev -w server",
+    "dev:web": "npm run dev -w web",
+    "build": "npm run build -w web && npm run build -w server",
+    "start": "npm run start -w server",
+    "seed": "npm run seed -w server",
+    "test": "npm run test -w server",
+    "smoke": "node scripts/smoke.mjs",
+    "ui:smoke": "node scripts/ui-smoke.mjs",
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w web"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "playwright-core": "^1.65.1"
+  },
+  "allowScripts": {
+    "sharp@0.33.5": true,
+    "esbuild@0.28.2": true,
+    "esbuild@0.25.12": true
+  }
+}
