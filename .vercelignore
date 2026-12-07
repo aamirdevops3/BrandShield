@@ -1,0 +1,11 @@
+# Local data, tenant evidence and runtime files must never be uploaded to Vercel
+server/storage
+server/data
+data
+backups
+screenshots
+*.log
+*.db
+*.db-*
+.env*
+!.env.example
