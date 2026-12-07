@@ -20,7 +20,7 @@ const REVIEW_STATUSES = [
   "escalated",
 ] as const;
 
-router.get("/", requireAuth, requireTenant, requirePermission("matches.view"), (req, res) => {
+router.get("/", requireAuth, requireTenant, requirePermission("matches.view"), async (req, res) => {
   const filters = ["m.tenant_id = ?"];
   const params: (string | number)[] = [req.tenant!.id];
   if (req.query.status) {
@@ -58,7 +58,7 @@ router.get("/", requireAuth, requireTenant, requirePermission("matches.view"), (
   const limit = Math.min(200, Math.max(1, Number(req.query.limit ?? 60)));
   const offset = Math.max(0, Number(req.query.offset ?? 0));
 
-  const matches = all(
+  const matches = await all(
     `SELECT m.*, a.title AS asset_title,
             (SELECT av.thumb_key FROM asset_versions av WHERE av.asset_id = a.id AND av.version = a.current_version) AS asset_thumb_key,
             a.asset_type,
@@ -79,7 +79,7 @@ router.get("/", requireAuth, requireTenant, requirePermission("matches.view"), (
     offset,
   );
 
-  const stats = get(
+  const stats = await get(
     `SELECT
       COUNT(*) AS total,
       SUM(CASE WHEN review_status = 'pending' THEN 1 ELSE 0 END) AS pending,
@@ -87,7 +87,7 @@ router.get("/", requireAuth, requireTenant, requirePermission("matches.view"), (
       SUM(CASE WHEN review_status = 'false_positive' THEN 1 ELSE 0 END) AS false_positive,
       SUM(CASE WHEN review_status = 'authorized' THEN 1 ELSE 0 END) AS authorized,
       SUM(CASE WHEN priority = 'high' AND review_status = 'pending' THEN 1 ELSE 0 END) AS high_pending,
-      AVG(CASE WHEN reviewed_at IS NOT NULL THEN (julianday(reviewed_at) - julianday(created_at)) * 1440 END) AS avg_review_minutes
+      AVG(CASE WHEN reviewed_at IS NOT NULL THEN EXTRACT(EPOCH FROM (reviewed_at::timestamptz - created_at::timestamptz)) / 60 END) AS avg_review_minutes
      FROM matches WHERE tenant_id = ?`,
     req.tenant!.id,
   );
@@ -95,9 +95,9 @@ router.get("/", requireAuth, requireTenant, requirePermission("matches.view"), (
   res.json({ matches, stats, limit, offset });
 });
 
-router.get("/:id", requireAuth, requireTenant, requirePermission("matches.view"), (req, res, next) => {
+router.get("/:id", requireAuth, requireTenant, requirePermission("matches.view"), async (req, res, next) => {
   try {
-    const match = get<Record<string, unknown> & { signals_json: string; asset_id: string }>(
+    const match = await get<Record<string, unknown> & { signals_json: string; asset_id: string }>(
       `SELECT m.*, a.title AS asset_title, a.asset_type, a.description AS asset_description,
               a.rights_notes, a.width AS asset_width, a.height AS asset_height,
               av.object_key AS asset_object_key, av.thumb_key AS asset_thumb_key,
@@ -119,7 +119,7 @@ router.get("/:id", requireAuth, requireTenant, requirePermission("matches.view")
       req.tenant!.id,
     );
     if (!match) throw notFound("Match not found.");
-    const evidence = all(
+    const evidence = await all(
       `SELECT e.id, e.captured_at, e.capture_method, e.checksum_sha256, e.limitations
        FROM evidence_items e WHERE e.tenant_id = ? AND e.match_id = ?`,
       req.tenant!.id,
@@ -131,7 +131,7 @@ router.get("/:id", requireAuth, requireTenant, requirePermission("matches.view")
   }
 });
 
-router.patch("/:id/review", requireAuth, requireTenant, requirePermission("matches.review"), (req, res, next) => {
+router.patch("/:id/review", requireAuth, requireTenant, requirePermission("matches.review"), async (req, res, next) => {
   try {
     const body = parse(
       z.object({
@@ -141,7 +141,7 @@ router.patch("/:id/review", requireAuth, requireTenant, requirePermission("match
       }),
       req.body,
     );
-    const match = get<{
+    const match = await get<{
       id: string;
       review_status: string;
       asset_id: string;
@@ -154,7 +154,7 @@ router.patch("/:id/review", requireAuth, requireTenant, requirePermission("match
     );
     if (!match) throw notFound("Match not found.");
 
-    const locked = get<{ id: string; status: string }>(
+    const locked = await get<{ id: string; status: string }>(
       "SELECT id, status FROM takedown_requests WHERE match_id = ? AND tenant_id = ?",
       match.id,
       req.tenant!.id,
@@ -167,7 +167,7 @@ router.patch("/:id/review", requireAuth, requireTenant, requirePermission("match
     if (match.review_status === body.status) {
       throw badRequest("That is already the review status for this detection.");
     }
-    run(
+    await run(
       "UPDATE matches SET review_status = ?, reviewed_by = ?, reviewed_at = ?, review_reason = ?, review_notes = ? WHERE id = ?",
       body.status,
       req.user!.id,
@@ -176,7 +176,7 @@ router.patch("/:id/review", requireAuth, requireTenant, requirePermission("match
       body.notes ?? null,
       match.id,
     );
-    recordAudit({
+    await recordAudit({
       tenantId: req.tenant!.id,
       actor: { id: req.user!.id, email: req.user!.email },
       action: "match.reviewed",
@@ -192,7 +192,7 @@ router.patch("/:id/review", requireAuth, requireTenant, requirePermission("match
       ip: clientIp(req),
     });
     res.json({
-      match: get(
+      match: await get(
         `SELECT m.*, u.display_name AS reviewer_name FROM matches m LEFT JOIN users u ON u.id = m.reviewed_by
          WHERE m.id = ?`,
         match.id,
@@ -236,7 +236,7 @@ router.post("/:id/takedown", requireAuth, requireTenant, requirePermission("matc
       });
       return;
     }
-    declineTakedown({
+    await declineTakedown({
       tenantId: req.tenant!.id,
       actor,
       matchId: req.params.id,

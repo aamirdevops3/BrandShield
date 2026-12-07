@@ -7,8 +7,8 @@ import { forbidden, unauthorized } from "../lib/errors";
 import { resolveSession } from "../services/auth";
 import type { TenantSettings } from "../types";
 
-export function requireAuth(req: Request, _res: Response, next: NextFunction): void {
-  const session = resolveSession(req.cookies?.[COOKIE_NAME] as string | undefined);
+export async function requireAuth(req: Request, _res: Response, next: NextFunction): Promise<void> {
+  const session = await resolveSession(req.cookies?.[COOKIE_NAME] as string | undefined);
   if (!session) return next(unauthorized("Sign in required."));
   req.user = {
     id: session.id,
@@ -34,14 +34,14 @@ interface MembershipRow {
   settings_json: string;
 }
 
-export function requireTenant(req: Request, _res: Response, next: NextFunction): void {
+export async function requireTenant(req: Request, _res: Response, next: NextFunction): Promise<void> {
   if (!req.user) return next(unauthorized());
   // Single-company mode always works against the one company workspace.
-  const tenantId = config.singleCompany ? primaryTenantId() : req.header(TENANT_HEADER);
+  const tenantId = config.singleCompany ? await primaryTenantId() : req.header(TENANT_HEADER);
   if (!tenantId) {
     return next(unauthorized("Select an organization (missing X-Tenant-Id header)."));
   }
-  const membership = get<MembershipRow>(
+  const membership = await get<MembershipRow>(
     `SELECT m.role, t.id AS tenant_id, t.name, t.slug, t.plan_id, p.name AS plan_name, t.status,
             t.trial_ends_at, t.settings_json
      FROM memberships m

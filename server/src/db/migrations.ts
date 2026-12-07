@@ -644,4 +644,13 @@ ALTER TABLE takedown_requests ADD COLUMN form_submitted_at TEXT;
 ALTER TABLE takedown_requests ADD COLUMN form_error TEXT;
 `,
   },
+  {
+    version: 8,
+    name: "users_email_case_insensitive",
+    // SQLite used COLLATE NOCASE; Postgres uses a unique index on lower(email) instead.
+    sql: `
+CREATE UNIQUE INDEX idx_users_email_ci ON users (lower(email));
+CREATE INDEX idx_invitations_email_ci ON invitations (lower(email));
+`,
+  },
 ];

@@ -37,6 +37,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.createApp = createApp;
+require("express-async-errors");
 const express_1 = __importDefault(require("express"));
 const helmet_1 = __importDefault(require("helmet"));
 const cookie_parser_1 = __importDefault(require("cookie-parser"));
@@ -126,16 +127,16 @@ function createApp() {
         skip: () => config_1.config.isTest,
         message: { error: { code: "rate_limited", message: "Too many attempts. Wait a few minutes and try again." } },
     });
-    app.get("/api/health", (_req, res) => {
+    app.get("/api/health", async (_req, res) => {
         res.json({
-            ok: (0, db_1.pingDb)(),
+            ok: await (0, db_1.pingDb)(),
             version: "0.1.0",
             env: config_1.config.env,
             mockDiscovery: config_1.config.mockDiscovery,
             matchMinScore: config_1.config.matchMinScore,
             autoScan: { enabled: config_1.config.autoScanEnabled, intervalMinutes: config_1.config.autoScanIntervalMinutes, batchSize: config_1.config.autoScanBatchSize },
             outboundFetch: config_1.config.enableOutboundFetch,
-            scheduler: (0, scheduler_1.schedulerStatus)(),
+            scheduler: await (0, scheduler_1.schedulerStatus)(),
             time: new Date().toISOString(),
         });
     });
@@ -146,8 +147,8 @@ function createApp() {
     app.use("/api/auth/reset-password", credentialLimiter);
     app.use("/api/auth", authLimiter, auth_1.default);
     app.use("/api/public", files_1.publicRouter);
-    app.get("/api/config", (_req, res) => {
-        res.json({ singleCompany: config_1.config.singleCompany, canBootstrap: (0, company_1.canBootstrapCompany)() });
+    app.get("/api/config", async (_req, res) => {
+        res.json({ singleCompany: config_1.config.singleCompany, canBootstrap: await (0, company_1.canBootstrapCompany)() });
     });
     app.use("/api/plans", company_1.saasOnly, tenants_1.plansRouter);
     app.use("/api/files", files_1.default);

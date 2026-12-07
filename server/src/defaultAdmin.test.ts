@@ -10,8 +10,8 @@ beforeAll(async () => {
   const company = await import("./services/company");
   app = (await import("./app")).createApp();
   closeDb = (await import("./db")).closeDb;
-  expect(company.bootstrapDefaultCompany()).toBe(true);
-  expect(company.bootstrapDefaultCompany()).toBe(false);
+  expect(await company.bootstrapDefaultCompany()).toBe(true);
+  expect(await company.bootstrapDefaultCompany()).toBe(false);
 });
 afterAll(() => closeDb?.());
 

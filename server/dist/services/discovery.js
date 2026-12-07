@@ -26,16 +26,16 @@ const MOCK_DOMAINS = [
     "social-pin.example",
     "print-on-demand.example",
 ];
-function assetsForScan(tenantId, brandId) {
-    return (0, db_1.all)(`SELECT a.id, a.brand_id, a.title, a.asset_type, a.sku, a.collection, a.dhash, a.ahash, a.avg_color,
+async function assetsForScan(tenantId, brandId) {
+    return await (0, db_1.all)(`SELECT a.id, a.brand_id, a.title, a.asset_type, a.sku, a.collection, a.dhash, a.ahash, a.avg_color,
             a.width, a.height, v.object_key, v.thumb_key
      FROM assets a
      JOIN asset_versions v ON v.asset_id = a.id AND v.version = a.current_version
      WHERE a.tenant_id = ? AND a.brand_id = ? AND a.status = 'ready'
      ORDER BY a.created_at ASC`, tenantId, brandId);
 }
-function tenantThresholds(tenantId) {
-    const row = (0, db_1.get)("SELECT settings_json FROM tenants WHERE id = ?", tenantId);
+async function tenantThresholds(tenantId) {
+    const row = await (0, db_1.get)("SELECT settings_json FROM tenants WHERE id = ?", tenantId);
     let settings = {};
     try {
         settings = JSON.parse(row?.settings_json ?? "{}");
@@ -123,7 +123,7 @@ async function manualDiscovery(tenantId, scanId, pageUrl, imageUrl) {
     }
     const inspected = await (0, images_1.inspectImage)(image.buffer);
     const features = await (0, images_1.extractFeatures)(image.buffer);
-    (0, usage_1.assertStorage)(tenantId, image.buffer.length);
+    await (0, usage_1.assertStorage)(tenantId, image.buffer.length);
     const extension = inspected.format === "jpeg" ? "jpg" : inspected.format;
     const key = `tenants/${tenantId}/scans/${scanId}/manual-source.${extension}`;
     await (0, storage_1.saveBuffer)(key, image.buffer);
@@ -149,16 +149,16 @@ async function manualDiscovery(tenantId, scanId, pageUrl, imageUrl) {
         },
     ];
 }
-function recoverInterruptedScans() {
-    const result = (0, db_1.run)(`UPDATE scans SET status = 'failed', finished_at = ?, coverage_note = ?, error = ?
+async function recoverInterruptedScans() {
+    const result = await (0, db_1.run)(`UPDATE scans SET status = 'failed', finished_at = ?, coverage_note = ?, error = ?
      WHERE status IN ('queued','running')`, (0, crypto_1.nowIso)(), "Scan interrupted by a server restart. No results from this attempt are trusted. Please rerun the scan.", "Server restarted before the scan completed.");
     return result.changes;
 }
 async function createAndRunScan(input) {
-    const brand = (0, db_1.get)("SELECT id, brand_name, tenant_id, website FROM brands WHERE id = ? AND tenant_id = ?", input.brandId, input.tenantId);
+    const brand = await (0, db_1.get)("SELECT id, brand_name, tenant_id, website FROM brands WHERE id = ? AND tenant_id = ?", input.brandId, input.tenantId);
     if (!brand)
         throw (0, errors_1.notFound)("Brand not found.");
-    let assets = assetsForScan(input.tenantId, input.brandId);
+    let assets = await assetsForScan(input.tenantId, input.brandId);
     if (input.assetIds && input.assetIds.length > 0) {
         const allowed = new Set(input.assetIds);
         assets = assets.filter((asset) => allowed.has(asset.id));
@@ -175,7 +175,7 @@ async function createAndRunScan(input) {
         if (!config_1.config.mockDiscovery) {
             throw (0, errors_1.badRequest)("The mock discovery provider is disabled on this deployment.");
         }
-        const mockFlag = (0, db_1.get)("SELECT enabled FROM feature_flags WHERE key = 'mock_discovery'");
+        const mockFlag = await (0, db_1.get)("SELECT enabled FROM feature_flags WHERE key = 'mock_discovery'");
         if (!mockFlag || mockFlag.enabled === 0) {
             throw (0, errors_1.badRequest)("The mock discovery provider is disabled on this deployment.");
         }
@@ -192,7 +192,7 @@ async function createAndRunScan(input) {
         }
     }
     if (input.provider === "search") {
-        const resolved = (0, searchConfig_1.resolveSearchConfig)(input.tenantId);
+        const resolved = await (0, searchConfig_1.resolveSearchConfig)(input.tenantId);
         if (!resolved.runtime) {
             throw (0, errors_1.badRequest)(resolved.message ||
                 "Internet-wide search discovery is not configured. Connect a provider in Settings → Integrations.");
@@ -202,7 +202,7 @@ async function createAndRunScan(input) {
     const maxPages = webProvider
         ? Math.min(config_1.config.crawlMaxPages, Math.max(1, input.maxPages ?? config_1.config.crawlDefaultPages))
         : 0;
-    const searchConfig = input.provider === "search" ? (0, searchConfig_1.resolveSearchConfig)(input.tenantId).runtime : null;
+    const searchConfig = input.provider === "search" ? (await (0, searchConfig_1.resolveSearchConfig)(input.tenantId)).runtime : null;
     // Google Lens image-search scans (Serper.dev, SearchAPI.io, SerpAPI) are image-only: no product-name text queries.
     const imageOnly = input.provider === "search" && (0, webDiscovery_1.isLensProvider)(searchConfig?.provider);
     const generatedQueries = imageOnly
@@ -211,7 +211,7 @@ async function createAndRunScan(input) {
             ? (0, webDiscovery_1.generateSearchQueries)(brand.brand_name, assets)
             : input.searchQueries ?? [];
     const cost = (0, usage_1.scanCostForAssetCount)(assets.length) + (webProvider ? Math.ceil(maxPages / 3) : 0);
-    (0, usage_1.assertScanCredits)(input.tenantId, cost);
+    await (0, usage_1.assertScanCredits)(input.tenantId, cost);
     const scanId = input.scanId ?? (0, crypto_1.newId)("scn");
     const startedAt = (0, crypto_1.nowIso)();
     const query = {
@@ -244,7 +244,7 @@ async function createAndRunScan(input) {
         ...(input.provider === "search" ? { queries: generatedQueries.slice(0, 5) } : {}),
         ...(input.provider === "manual" ? { pageUrl: input.manualPageUrl, imageUrl: input.manualImageUrl } : {}),
     });
-    (0, db_1.run)(`INSERT INTO scans (id, tenant_id, brand_id, mode, provider, provider_is_mock, status, query_json,
+    await (0, db_1.run)(`INSERT INTO scans (id, tenant_id, brand_id, mode, provider, provider_is_mock, status, query_json,
        scheduled_at, started_at, coverage_note, coverage_json, created_by, created_at)
      VALUES (?, ?, ?, ?, ?, ?, 'running', ?, NULL, ?, ?, ?, ?, ?)`, scanId, input.tenantId, input.brandId, input.mode, input.provider, input.provider === "mock" ? 1 : 0, JSON.stringify(query), startedAt, initialCoverage, initialCoverageJson, input.actor.id, startedAt);
     try {
@@ -258,7 +258,7 @@ async function createAndRunScan(input) {
             items = await manualDiscovery(input.tenantId, scanId, input.manualPageUrl, input.manualImageUrl);
         }
         else {
-            (0, usage_1.assertStorage)(input.tenantId, Math.min(24_000_000, maxPages * 2_000_000));
+            await (0, usage_1.assertStorage)(input.tenantId, Math.min(24_000_000, maxPages * 2_000_000));
             const scannableAssets = assets.map((asset) => ({
                 ...asset,
                 features: {
@@ -285,7 +285,7 @@ async function createAndRunScan(input) {
             coverageNote = outcome.coverage.note;
             webCoverage = outcome.coverage;
         }
-        const thresholds = tenantThresholds(input.tenantId);
+        const thresholds = await tenantThresholds(input.tenantId);
         // Live crawl/search scans keep only results that are at least MATCH_MIN_SCORE
         // (default 70) similar to a protected asset, and never repeat a URL: not within
         // this scan and not one that an earlier scan already recorded.
@@ -294,7 +294,7 @@ async function createAndRunScan(input) {
         let skippedOwnDomain = 0;
         if (webProvider) {
             const owned = (0, ownDomains_1.ownedDomains)(brand.website);
-            const known = new Set((0, db_1.all)("SELECT found_url FROM scan_results WHERE tenant_id = ?", input.tenantId).map((row) => (0, webDiscovery_1.normalizeUrlKey)(row.found_url)));
+            const known = new Set((await (0, db_1.all)("SELECT found_url FROM scan_results WHERE tenant_id = ?", input.tenantId)).map((row) => (0, webDiscovery_1.normalizeUrlKey)(row.found_url)));
             const kept = [];
             for (const item of items) {
                 // The brand's own pages are never infringement. Skipped before any scoring or storage.
@@ -326,10 +326,10 @@ async function createAndRunScan(input) {
         }
         let matchCount = 0;
         let highPriorityNotified = 0;
-        (0, db_1.tx)(() => {
+        await (0, db_1.tx)(async () => {
             for (const item of items) {
                 const resultId = (0, crypto_1.newId)("res");
-                (0, db_1.run)(`INSERT INTO scan_results (id, tenant_id, scan_id, found_url, domain, page_title, image_url,
+                await (0, db_1.run)(`INSERT INTO scan_results (id, tenant_id, scan_id, found_url, domain, page_title, image_url,
              image_object_key, discovered_at, provider_ref, is_mock, raw_json)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, resultId, input.tenantId, scanId, item.foundUrl, item.domain, item.pageTitle, item.imageUrl, item.imageObjectKey, (0, crypto_1.nowIso)(), item.providerRef, item.isMock ? 1 : 0, JSON.stringify(item.raw));
                 const scored = assets
@@ -348,19 +348,19 @@ async function createAndRunScan(input) {
                     .filter((entry, index) => webProvider ? entry.comparison.score >= takedown_1.REVIEW_MIN_SCORE : index === 0 || entry.comparison.score >= 45);
                 for (const { asset, comparison } of scored) {
                     const matchId = (0, crypto_1.newId)("mat");
-                    (0, db_1.run)(`INSERT INTO matches (id, tenant_id, scan_result_id, asset_id, score, priority, signals_json,
+                    await (0, db_1.run)(`INSERT INTO matches (id, tenant_id, scan_result_id, asset_id, score, priority, signals_json,
                model_version, review_status, created_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`, matchId, input.tenantId, resultId, asset.id, comparison.score, comparison.priority, JSON.stringify(comparison.signals), perceptual_1.MODEL_VERSION, (0, crypto_1.nowIso)());
                     matchCount += 1;
                     // Detections are leads. Only results at the match threshold are stored; those become
                     // takedown requests after the scan completes (see autoTakedownForScan below).
                     if (comparison.priority === "high" && highPriorityNotified < 3) {
-                        (0, notifications_1.notifyHighPriorityDetection)(input.tenantId, brand.brand_name, matchId, comparison.score);
+                        await (0, notifications_1.notifyHighPriorityDetection)(input.tenantId, brand.brand_name, matchId, comparison.score);
                         highPriorityNotified += 1;
                     }
                 }
             }
-            (0, db_1.run)("UPDATE scans SET status = 'completed', finished_at = ?, result_count = ?, usage_credits = ?, coverage_note = ?, coverage_json = ? WHERE id = ?", (0, crypto_1.nowIso)(), items.length, cost, coverageNote, JSON.stringify(webCoverage
+            await (0, db_1.run)("UPDATE scans SET status = 'completed', finished_at = ?, result_count = ?, usage_credits = ?, coverage_note = ?, coverage_json = ? WHERE id = ?", (0, crypto_1.nowIso)(), items.length, cost, coverageNote, JSON.stringify(webCoverage
                 ? {
                     ...webCoverage,
                     note: coverageNote,
@@ -373,9 +373,9 @@ async function createAndRunScan(input) {
                     isMock: input.provider === "mock",
                     note: coverageNote,
                 }), scanId);
-            (0, usage_1.recordUsage)(input.tenantId, "scan_credit", cost, scanId, `${input.provider} scan`);
+            await (0, usage_1.recordUsage)(input.tenantId, "scan_credit", cost, scanId, `${input.provider} scan`);
         });
-        (0, audit_1.recordAudit)({
+        await (0, audit_1.recordAudit)({
             tenantId: input.tenantId,
             actor: input.actor,
             action: `scan.run.${input.provider}`,
@@ -410,7 +410,7 @@ async function createAndRunScan(input) {
         let takedown = null;
         if (input.provider !== "mock") {
             try {
-                const auto = (0, takedown_1.autoTakedownForScan)({ tenantId: input.tenantId, scanId, actor: input.actor });
+                const auto = await (0, takedown_1.autoTakedownForScan)({ tenantId: input.tenantId, scanId, actor: input.actor });
                 takedown = { created: auto.created };
             }
             catch (takedownError) {
@@ -421,8 +421,8 @@ async function createAndRunScan(input) {
     }
     catch (error) {
         const message = error instanceof Error ? error.message : "Unknown scan failure";
-        (0, db_1.run)("UPDATE scans SET status = 'failed', finished_at = ?, error = ? WHERE id = ?", (0, crypto_1.nowIso)(), message.slice(0, 500), scanId);
-        (0, audit_1.recordAudit)({
+        await (0, db_1.run)("UPDATE scans SET status = 'failed', finished_at = ?, error = ? WHERE id = ?", (0, crypto_1.nowIso)(), message.slice(0, 500), scanId);
+        await (0, audit_1.recordAudit)({
             tenantId: input.tenantId,
             actor: input.actor,
             action: "scan.failed",

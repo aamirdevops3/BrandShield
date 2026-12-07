@@ -11,18 +11,25 @@ const storage_1 = require("./services/storage");
 const company_1 = require("./services/company");
 // Vercel serverless entry. The Express app is created once per warm instance.
 // There is no long-running process here, so the scheduler is intentionally not started.
-let app = null;
+let appPromise = null;
 function init() {
-    if (app)
-        return app;
-    node_fs_1.default.mkdirSync((0, storage_1.storageRoot)(), { recursive: true });
-    (0, db_1.getDb)();
-    (0, company_1.normalizeRolesForSingleCompany)();
-    (0, company_1.bootstrapDefaultCompany)();
-    app = (0, app_1.createApp)();
-    return app;
+    if (!appPromise) {
+        appPromise = (async () => {
+            if (!process.env.BLOB_READ_WRITE_TOKEN)
+                node_fs_1.default.mkdirSync((0, storage_1.storageRoot)(), { recursive: true });
+            await (0, db_1.getDb)();
+            await (0, company_1.normalizeRolesForSingleCompany)();
+            await (0, company_1.bootstrapDefaultCompany)();
+            return (0, app_1.createApp)();
+        })().catch((error) => {
+            appPromise = null; // let the next request retry a failed cold start
+            throw error;
+        });
+    }
+    return appPromise;
 }
-function handler(req, res) {
-    init()(req, res);
+async function handler(req, res) {
+    const app = await init();
+    app(req, res);
 }
 //# sourceMappingURL=vercel.js.map

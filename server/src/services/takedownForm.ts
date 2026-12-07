@@ -41,9 +41,9 @@ function sourceUrlFrom(description: string | null): string {
   return match ? match[1] : "";
 }
 
-function setStatus(id: string, status: "submitted" | "failed" | "skipped", error: string | null): void {
+async function setStatus(id: string, status: "submitted" | "failed" | "skipped", error: string | null): Promise<void> {
   const now = nowIso();
-  run(
+  await run(
     "UPDATE takedown_requests SET form_status = ?, form_submitted_at = ?, form_error = ?, updated_at = ? WHERE id = ?",
     status,
     status === "submitted" ? now : null,
@@ -92,7 +92,7 @@ export async function submitTakedownForms(
   const ids = [...new Set(requestIds)];
   if (ids.length === 0 || !takedownFormConfigured()) return outcome;
 
-  const rows = all<FormRow>(
+  const rows = await all<FormRow>(
     `SELECT t.id, b.brand_name, b.website AS brand_website, a.product_url, a.description AS asset_description, a.title AS asset_title, a.sku,
             t.found_url, t.score, t.created_at, sr.is_mock, t.form_status
      FROM takedown_requests t
@@ -108,27 +108,27 @@ export async function submitTakedownForms(
   for (const row of rows) {
     if (row.form_status === "submitted" && !options.force) continue; // never submit the same request twice
     if (row.is_mock) {
-      setStatus(row.id, "skipped", "Mock detections are not submitted to the form.");
+      await setStatus(row.id, "skipped", "Mock detections are not submitted to the form.");
       outcome.skipped += 1;
       continue;
     }
     const productUrl = (row.product_url || sourceUrlFrom(row.asset_description) || row.brand_website || "").trim();
     if (!productUrl) {
-      setStatus(row.id, "skipped", "Add a Product URL to the asset (or a website to the brand), then submit again.");
+      await setStatus(row.id, "skipped", "Add a Product URL to the asset (or a website to the brand), then submit again.");
       outcome.skipped += 1;
       continue;
     }
     try {
       await postToForm(row, productUrl);
-      setStatus(row.id, "submitted", null);
+      await setStatus(row.id, "submitted", null);
       outcome.submitted += 1;
     } catch (error) {
-      setStatus(row.id, "failed", error instanceof Error ? error.message : "The form could not be submitted.");
+      await setStatus(row.id, "failed", error instanceof Error ? error.message : "The form could not be submitted.");
       outcome.failed += 1;
     }
   }
 
-  recordAudit({
+  await recordAudit({
     tenantId,
     actor,
     action: "takedown.form.submitted",

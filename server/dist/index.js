@@ -11,14 +11,14 @@ const discovery_1 = require("./services/discovery");
 const scheduler_1 = require("./services/scheduler");
 const storage_1 = require("./services/storage");
 const company_1 = require("./services/company");
-function main() {
+async function main() {
     node_fs_1.default.mkdirSync((0, storage_1.storageRoot)(), { recursive: true });
-    (0, db_1.getDb)();
-    (0, company_1.normalizeRolesForSingleCompany)();
-    if ((0, company_1.bootstrapDefaultCompany)()) {
+    await (0, db_1.getDb)();
+    await (0, company_1.normalizeRolesForSingleCompany)();
+    if (await (0, company_1.bootstrapDefaultCompany)()) {
         console.log(JSON.stringify({ level: "info", message: `Created default company "${config_1.config.companyName}" and administrator "${config_1.config.adminUsername}".` }));
     }
-    const recovered = (0, discovery_1.recoverInterruptedScans)();
+    const recovered = await (0, discovery_1.recoverInterruptedScans)();
     if (recovered > 0) {
         console.log(JSON.stringify({
             level: "warn",
@@ -39,5 +39,8 @@ function main() {
         }
     });
 }
-main();
+main().catch((error) => {
+    console.error("Startup failed:", error);
+    process.exit(1);
+});
 //# sourceMappingURL=index.js.map

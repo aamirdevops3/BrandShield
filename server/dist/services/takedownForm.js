@@ -14,9 +14,9 @@ function sourceUrlFrom(description) {
     const match = /Source:\s*(https?:\/\/\S+)/i.exec(description ?? "");
     return match ? match[1] : "";
 }
-function setStatus(id, status, error) {
+async function setStatus(id, status, error) {
     const now = (0, crypto_1.nowIso)();
-    (0, db_1.run)("UPDATE takedown_requests SET form_status = ?, form_submitted_at = ?, form_error = ?, updated_at = ? WHERE id = ?", status, status === "submitted" ? now : null, error ? error.slice(0, 500) : null, now, id);
+    await (0, db_1.run)("UPDATE takedown_requests SET form_status = ?, form_submitted_at = ?, form_error = ?, updated_at = ? WHERE id = ?", status, status === "submitted" ? now : null, error ? error.slice(0, 500) : null, now, id);
 }
 async function postToForm(row, productUrl) {
     const entries = config_1.config.takedownFormEntries;
@@ -49,7 +49,7 @@ async function submitTakedownForms(tenantId, requestIds, actor, options = {}) {
     const ids = [...new Set(requestIds)];
     if (ids.length === 0 || !takedownFormConfigured())
         return outcome;
-    const rows = (0, db_1.all)(`SELECT t.id, b.brand_name, b.website AS brand_website, a.product_url, a.description AS asset_description, a.title AS asset_title, a.sku,
+    const rows = await (0, db_1.all)(`SELECT t.id, b.brand_name, b.website AS brand_website, a.product_url, a.description AS asset_description, a.title AS asset_title, a.sku,
             t.found_url, t.score, t.created_at, sr.is_mock, t.form_status
      FROM takedown_requests t
      JOIN matches m ON m.id = t.match_id
@@ -61,27 +61,27 @@ async function submitTakedownForms(tenantId, requestIds, actor, options = {}) {
         if (row.form_status === "submitted" && !options.force)
             continue; // never submit the same request twice
         if (row.is_mock) {
-            setStatus(row.id, "skipped", "Mock detections are not submitted to the form.");
+            await setStatus(row.id, "skipped", "Mock detections are not submitted to the form.");
             outcome.skipped += 1;
             continue;
         }
         const productUrl = (row.product_url || sourceUrlFrom(row.asset_description) || row.brand_website || "").trim();
         if (!productUrl) {
-            setStatus(row.id, "skipped", "Add a Product URL to the asset (or a website to the brand), then submit again.");
+            await setStatus(row.id, "skipped", "Add a Product URL to the asset (or a website to the brand), then submit again.");
             outcome.skipped += 1;
             continue;
         }
         try {
             await postToForm(row, productUrl);
-            setStatus(row.id, "submitted", null);
+            await setStatus(row.id, "submitted", null);
             outcome.submitted += 1;
         }
         catch (error) {
-            setStatus(row.id, "failed", error instanceof Error ? error.message : "The form could not be submitted.");
+            await setStatus(row.id, "failed", error instanceof Error ? error.message : "The form could not be submitted.");
             outcome.failed += 1;
         }
     }
-    (0, audit_1.recordAudit)({
+    await (0, audit_1.recordAudit)({
         tenantId,
         actor,
         action: "takedown.form.submitted",

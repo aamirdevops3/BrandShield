@@ -199,7 +199,7 @@ function startShopifyImport(input) {
 }
 async function importOne(job, image, input) {
     const originalName = `${image.origin === "csv-url" ? "csvurl" : "shopify"}:${image.imageUrl}`.slice(0, 200);
-    if ((0, db_1.get)("SELECT 1 AS x FROM asset_versions WHERE tenant_id = ? AND original_name = ?", input.tenantId, originalName)) {
+    if (await (0, db_1.get)("SELECT 1 AS x FROM asset_versions WHERE tenant_id = ? AND original_name = ?", input.tenantId, originalName)) {
         job.skippedExisting += 1;
         return;
     }
@@ -211,12 +211,12 @@ async function importOne(job, image, input) {
     if (fetched.status >= 400)
         throw new Error(`HTTP ${fetched.status}`);
     const checksum = (0, crypto_1.sha256)(fetched.buffer);
-    if ((0, db_1.get)("SELECT 1 AS x FROM asset_versions WHERE tenant_id = ? AND checksum_sha256 = ?", input.tenantId, checksum)) {
+    if (await (0, db_1.get)("SELECT 1 AS x FROM asset_versions WHERE tenant_id = ? AND checksum_sha256 = ?", input.tenantId, checksum)) {
         job.skippedExisting += 1;
         return;
     }
     const inspected = await (0, images_1.inspectImage)(fetched.buffer);
-    (0, usage_1.assertCanAddAsset)(input.tenantId, fetched.buffer.length);
+    await (0, usage_1.assertCanAddAsset)(input.tenantId, fetched.buffer.length);
     const features = await (0, images_1.extractFeatures)(fetched.buffer);
     const thumbnail = await (0, images_1.makeThumbnail)(fetched.buffer);
     const assetId = (0, crypto_1.newId)("ast");
@@ -230,13 +230,13 @@ async function importOne(job, image, input) {
         .filter(Boolean)
         .join("\n")
         .slice(0, 2000);
-    (0, db_1.tx)(() => {
-        (0, db_1.run)(`INSERT INTO assets (id, tenant_id, brand_id, asset_type, title, sku, collection, season, description,
+    await (0, db_1.tx)(async () => {
+        await (0, db_1.run)(`INSERT INTO assets (id, tenant_id, brand_id, asset_type, title, sku, collection, season, description,
          rights_notes, status, current_version, width, height, dhash, ahash, avg_color, created_by, created_at, updated_at)
        VALUES (?, ?, ?, 'product_photo', ?, ?, ?, NULL, ?, ?, 'ready', 1, ?, ?, ?, ?, ?, ?, ?, ?)`, assetId, input.tenantId, input.brandId, image.title, image.sku || null, image.collection || null, description, image.origin === "csv-url"
             ? "Imported from a product page URL list (first photo on the page)."
             : "Imported from the brand's Shopify product export.", inspected.width, inspected.height, features.dhash, features.ahash, (0, images_1.colourFor)(features), input.userId, timestamp, timestamp);
-        (0, db_1.run)(`INSERT INTO asset_versions (id, asset_id, tenant_id, version, object_key, thumb_key, original_name,
+        await (0, db_1.run)(`INSERT INTO asset_versions (id, asset_id, tenant_id, version, object_key, thumb_key, original_name,
          mime, size_bytes, checksum_sha256, uploaded_by, created_at)
        VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`, (0, crypto_1.newId)("ver"), assetId, input.tenantId, objectKey, thumbKey, originalName, inspected.mime, fetched.buffer.length, checksum, input.userId, timestamp);
     });
@@ -300,7 +300,7 @@ resolve) {
     }
     finally {
         job.finishedAt = (0, crypto_1.nowIso)();
-        (0, audit_1.recordAudit)({
+        await (0, audit_1.recordAudit)({
             tenantId: input.tenantId,
             actor: { id: input.userId, email: input.userEmail },
             action: job.source === "csv-url" ? "asset.import.csv_urls" : "asset.import.shopify",
@@ -382,7 +382,7 @@ function startCsvUrlImport(input) {
     void runImport(job, urls, input, async (pageUrl) => {
         // Duplicate: this page was already imported earlier (or earlier in this run) – skip without fetching it.
         const sourceLine = `Source: ${pageUrl}`;
-        if ((0, db_1.get)("SELECT 1 AS x FROM assets WHERE tenant_id = ? AND brand_id = ? AND instr(description, ?) > 0 LIMIT 1", input.tenantId, input.brandId, sourceLine)) {
+        if (await (0, db_1.get)("SELECT 1 AS x FROM assets WHERE tenant_id = ? AND brand_id = ? AND instr(description, ?) > 0 LIMIT 1", input.tenantId, input.brandId, sourceLine)) {
             return null;
         }
         const page = await (0, safeFetch_1.fetchPublic)(pageUrl, { maxBytes: 3 * 1024 * 1024, timeoutMs: 20_000 });

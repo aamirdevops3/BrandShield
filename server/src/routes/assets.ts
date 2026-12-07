@@ -45,8 +45,8 @@ const metaSchema = z.object({
   rightsNotes: z.string().trim().max(2000).optional(),
 });
 
-function assetRow(tenantId: string, assetId: string): Record<string, unknown> {
-  const row = get<Record<string, unknown>>(
+async function assetRow(tenantId: string, assetId: string): Promise<Record<string, unknown>> {
+  const row = await get<Record<string, unknown>>(
     `SELECT a.*, b.brand_name, v.object_key, v.thumb_key, v.mime, v.size_bytes, v.original_name,
             v.checksum_sha256, v.version AS current_version_number
      FROM assets a JOIN brands b ON b.id = a.brand_id
@@ -59,7 +59,7 @@ function assetRow(tenantId: string, assetId: string): Record<string, unknown> {
   return row;
 }
 
-router.get("/", requireAuth, requireTenant, requirePermission("assets.view"), (req, res) => {
+router.get("/", requireAuth, requireTenant, requirePermission("assets.view"), async (req, res) => {
   const filters: string[] = ["a.tenant_id = ?"];
   const params: (string | number)[] = [req.tenant!.id];
   const brandId = req.query.brandId as string | undefined;
@@ -84,14 +84,14 @@ router.get("/", requireAuth, requireTenant, requirePermission("assets.view"), (r
     params.push(status);
   }
   if (search) {
-    filters.push("(a.title LIKE ? OR a.sku LIKE ? OR a.collection LIKE ?)");
+    filters.push("(a.title ILIKE ? OR a.sku ILIKE ? OR a.collection ILIKE ?)");
     const like = `%${search}%`;
     params.push(like, like, like);
   }
   // `compact=1` returns every matching asset (no 200-row cap) with only the lightweight columns,
   // for pickers such as the scan form's "Assets to compare".
   if (req.query.compact === "1") {
-    const rows = all(
+    const rows = await all(
       `SELECT a.id, a.brand_id, a.title, a.sku, a.collection, a.asset_type, a.status
        FROM assets a
        WHERE ${filters.join(" AND ")}
@@ -101,7 +101,7 @@ router.get("/", requireAuth, requireTenant, requirePermission("assets.view"), (r
     res.json({ assets: rows, collections: [] });
     return;
   }
-  const assets = all(
+  const assets = await all(
     `SELECT a.*, b.brand_name, v.thumb_key, v.size_bytes, v.mime, v.checksum_sha256,
        (SELECT COUNT(*) FROM matches m WHERE m.asset_id = a.id AND m.review_status = 'confirmed') AS confirmed_matches,
        (SELECT COUNT(*) FROM matches m WHERE m.asset_id = a.id) AS total_matches
@@ -111,10 +111,10 @@ router.get("/", requireAuth, requireTenant, requirePermission("assets.view"), (r
      ORDER BY a.created_at DESC LIMIT 200`,
     ...params,
   );
-  const collections = all<{ collection: string }>(
+  const collections = (await all<{ collection: string }>(
     "SELECT DISTINCT collection FROM assets WHERE tenant_id = ? AND collection IS NOT NULL ORDER BY collection",
     req.tenant!.id,
-  ).map((row) => row.collection);
+  )).map((row) => row.collection);
   res.json({ assets, collections });
 });
 
@@ -138,7 +138,7 @@ router.post(
         description: req.body.description || undefined,
         rightsNotes: req.body.rightsNotes || undefined,
       });
-      const brand = get<{ id: string }>(
+      const brand = await get<{ id: string }>(
         "SELECT id FROM brands WHERE id = ? AND tenant_id = ?",
         body.brandId,
         req.tenant!.id,
@@ -146,7 +146,7 @@ router.post(
       if (!brand) throw badRequest("Select a brand that belongs to this organization.");
 
       const inspected = await inspectImage(req.file.buffer);
-      assertCanAddAsset(req.tenant!.id, req.file.buffer.length);
+      await assertCanAddAsset(req.tenant!.id, req.file.buffer.length);
       const features = await extractFeatures(req.file.buffer);
       const thumbnail = await makeThumbnail(req.file.buffer);
 
@@ -160,8 +160,8 @@ router.post(
       const checksum = sha256(req.file.buffer);
       const timestamp = nowIso();
 
-      tx(() => {
-        run(
+      await tx(async () => {
+        await run(
           `INSERT INTO assets (id, tenant_id, brand_id, asset_type, title, sku, product_url, collection, season, description,
              rights_notes, status, current_version, width, height, dhash, ahash, avg_color, created_by, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -185,7 +185,7 @@ router.post(
           timestamp,
           timestamp,
         );
-        run(
+        await run(
           `INSERT INTO asset_versions (id, asset_id, tenant_id, version, object_key, thumb_key, original_name,
              mime, size_bytes, checksum_sha256, uploaded_by, created_at)
            VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -203,7 +203,7 @@ router.post(
         );
       });
 
-      recordAudit({
+      await recordAudit({
         tenantId: req.tenant!.id,
         actor: { id: req.user!.id, email: req.user!.email },
         action: "asset.uploaded",
@@ -220,7 +220,7 @@ router.post(
       });
 
       res.status(201).json({
-        asset: assetRow(req.tenant!.id, assetId),
+        asset: await assetRow(req.tenant!.id, assetId),
         processing: { status: "ready", signals: features },
       });
     } catch (error) {
@@ -237,7 +237,7 @@ router.post(
   requireTenant,
   requirePermission("assets.manage"),
   csvUpload.single("file"),
-  (req, res, next) => {
+  async (req, res, next) => {
     try {
       if (!req.file) throw badRequest("Choose the Shopify product export (.csv).");
       const body = parse(
@@ -247,7 +247,7 @@ router.post(
         }),
         { brandId: req.body.brandId, storeUrl: req.body.storeUrl },
       );
-      const brand = get<{ id: string }>("SELECT id FROM brands WHERE id = ? AND tenant_id = ?", body.brandId, req.tenant!.id);
+      const brand = await get<{ id: string }>("SELECT id FROM brands WHERE id = ? AND tenant_id = ?", body.brandId, req.tenant!.id);
       if (!brand) throw badRequest("Select a brand that belongs to this organization.");
       let job;
       try {
@@ -276,11 +276,11 @@ router.post(
   requireTenant,
   requirePermission("assets.manage"),
   csvUpload.single("file"),
-  (req, res, next) => {
+  async (req, res, next) => {
     try {
       if (!req.file) throw badRequest("Choose a CSV file with a column of page URLs.");
       const body = parse(z.object({ brandId: z.string().min(3) }), { brandId: req.body.brandId });
-      const brand = get<{ id: string }>("SELECT id FROM brands WHERE id = ? AND tenant_id = ?", body.brandId, req.tenant!.id);
+      const brand = await get<{ id: string }>("SELECT id FROM brands WHERE id = ? AND tenant_id = ?", body.brandId, req.tenant!.id);
       if (!brand) throw badRequest("Select a brand that belongs to this organization.");
       let job;
       try {
@@ -308,16 +308,16 @@ router.get("/import/:jobId", requireAuth, requireTenant, requirePermission("asse
   res.json({ job });
 });
 
-router.get("/:id", requireAuth, requireTenant, requirePermission("assets.view"), (req, res, next) => {
+router.get("/:id", requireAuth, requireTenant, requirePermission("assets.view"), async (req, res, next) => {
   try {
-    const asset = assetRow(req.tenant!.id, req.params.id);
-    const versions = all(
+    const asset = await assetRow(req.tenant!.id, req.params.id);
+    const versions = await all(
       `SELECT id, version, object_key, thumb_key, original_name, mime, size_bytes, checksum_sha256, created_at
        FROM asset_versions WHERE asset_id = ? AND tenant_id = ? ORDER BY version DESC`,
       req.params.id,
       req.tenant!.id,
     );
-    const detections = all(
+    const detections = await all(
       `SELECT m.id, m.score, m.priority, m.review_status, m.reviewed_at,
               sr.found_url, sr.domain, sr.page_title, sr.is_mock, sr.discovered_at,
               t.id AS takedown_request_id, t.status AS takedown_status
@@ -333,9 +333,9 @@ router.get("/:id", requireAuth, requireTenant, requirePermission("assets.view"),
   }
 });
 
-router.patch("/:id", requireAuth, requireTenant, requirePermission("assets.manage"), (req, res, next) => {
+router.patch("/:id", requireAuth, requireTenant, requirePermission("assets.manage"), async (req, res, next) => {
   try {
-    const existing = assetRow(req.tenant!.id, req.params.id);
+    const existing = await assetRow(req.tenant!.id, req.params.id);
     const body = parse(
       metaSchema.partial().omit({ brandId: true }),
       req.body,
@@ -346,7 +346,7 @@ router.patch("/:id", requireAuth, requireTenant, requirePermission("assets.manag
       sku: existing.sku,
       rights_notes: existing.rights_notes,
     };
-    run(
+    await run(
       `UPDATE assets SET title = COALESCE(?, title), asset_type = COALESCE(?, asset_type), sku = COALESCE(?, sku),
         product_url = COALESCE(?, product_url),
         collection = COALESCE(?, collection), season = COALESCE(?, season), description = COALESCE(?, description),
@@ -364,7 +364,7 @@ router.patch("/:id", requireAuth, requireTenant, requirePermission("assets.manag
       req.params.id,
       req.tenant!.id,
     );
-    recordAudit({
+    await recordAudit({
       tenantId: req.tenant!.id,
       actor: { id: req.user!.id, email: req.user!.email },
       action: "asset.updated",
@@ -373,7 +373,7 @@ router.patch("/:id", requireAuth, requireTenant, requirePermission("assets.manag
       metadata: { before, changed: Object.keys(body) },
       ip: clientIp(req),
     });
-    res.json({ asset: assetRow(req.tenant!.id, req.params.id) });
+    res.json({ asset: await assetRow(req.tenant!.id, req.params.id) });
   } catch (error) {
     next(error);
   }
@@ -387,7 +387,7 @@ router.post(
   upload.single("file"),
   async (req, res, next) => {
     try {
-      const asset = get<{
+      const asset = await get<{
         id: string;
         brand_id: string;
         title: string;
@@ -404,7 +404,7 @@ router.post(
       if (!asset) throw notFound("Asset not found.");
       if (!req.file) throw badRequest("Choose a replacement image.");
       const inspected = await inspectImage(req.file.buffer);
-      assertStorage(req.tenant!.id, req.file.buffer.length);
+      await assertStorage(req.tenant!.id, req.file.buffer.length);
       const features = await extractFeatures(req.file.buffer);
       const thumbnail = await makeThumbnail(req.file.buffer);
       const nextVersion = asset.current_version + 1;
@@ -415,8 +415,8 @@ router.post(
       await saveBuffer(thumbKey, thumbnail);
       const checksum = sha256(req.file.buffer);
       const timestamp = nowIso();
-      tx(() => {
-        run(
+      await tx(async () => {
+        await run(
           `INSERT INTO asset_versions (id, asset_id, tenant_id, version, object_key, thumb_key, original_name,
              mime, size_bytes, checksum_sha256, uploaded_by, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -433,7 +433,7 @@ router.post(
           req.user!.id,
           timestamp,
         );
-        run(
+        await run(
           `UPDATE assets SET current_version = ?, width = ?, height = ?, dhash = ?, ahash = ?, avg_color = ?,
              status = 'ready', updated_at = ? WHERE id = ?`,
           nextVersion,
@@ -446,7 +446,7 @@ router.post(
           asset.id,
         );
       });
-      recordAudit({
+      await recordAudit({
         tenantId: req.tenant!.id,
         actor: { id: req.user!.id, email: req.user!.email },
         action: "asset.version.uploaded",
@@ -455,7 +455,7 @@ router.post(
         metadata: { version: nextVersion, sha256: checksum },
         ip: clientIp(req),
       });
-      res.status(201).json({ asset: assetRow(req.tenant!.id, asset.id) });
+      res.status(201).json({ asset: await assetRow(req.tenant!.id, asset.id) });
     } catch (error) {
       next(error);
     }

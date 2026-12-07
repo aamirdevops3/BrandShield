@@ -2,7 +2,7 @@
 
 ## 1. Prerequisites
 
-- Node.js **24 or newer** (the API uses the built-in `node:sqlite` module; local development was verified on Node 26).
+- Node.js **24 or newer** (local development was verified on Node 26).
 - npm 10+.
 - No database or Redis service is required for the MVP.
 - Optional: Docker for the containerized build.
@@ -37,7 +37,8 @@ Demo accounts are printed by the seed. Password `DemoPass123!`:
 | `NODE_ENV` | `development` | Enables demo links/behavior when not `production`; Secure cookies + HSTS in production |
 | `PORT` | `4000` | API port |
 | `APP_ORIGIN` | `http://localhost:5173` | Used in links (verification, invitations, workspace URLs) |
-| `DB_PATH` | `./data/brandshield.db` | SQLite file; `:memory:` supported |
+| `DATABASE_URL` | _(empty)_ | Postgres connection string (production, for example Neon). When empty, an embedded Postgres (PGlite) is used |
+| `DB_PATH` | `./data/brandshield.db` | Local PGlite data lives in a `pglite` folder next to this path; `:memory:` supported |
 | `STORAGE_DIR` | `./storage` | Private object root (relative to process cwd) |
 | `SESSION_SECRET` | insecure dev default | Session/download HMAC secret; production refuses to start with the demo default or a secret under 32 characters |
 | `SESSION_TTL_DAYS` | `7` | Session lifetime |

@@ -7,14 +7,14 @@ import { startScheduler } from "./services/scheduler";
 import { storageRoot } from "./services/storage";
 import { bootstrapDefaultCompany, normalizeRolesForSingleCompany } from "./services/company";
 
-function main(): void {
+async function main(): Promise<void> {
   fs.mkdirSync(storageRoot(), { recursive: true });
-  getDb();
-  normalizeRolesForSingleCompany();
-  if (bootstrapDefaultCompany()) {
+  await getDb();
+  await normalizeRolesForSingleCompany();
+  if (await bootstrapDefaultCompany()) {
     console.log(JSON.stringify({ level: "info", message: `Created default company "${config.companyName}" and administrator "${config.adminUsername}".` }));
   }
-  const recovered = recoverInterruptedScans();
+  const recovered = await recoverInterruptedScans();
   if (recovered > 0) {
     console.log(
       JSON.stringify({
@@ -40,4 +40,7 @@ function main(): void {
   });
 }
 
-main();
+main().catch((error) => {
+  console.error("Startup failed:", error);
+  process.exit(1);
+});

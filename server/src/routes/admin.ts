@@ -11,8 +11,8 @@ import { liveDiscoveryStatus } from "../services/webDiscovery";
 const router = Router();
 router.use(requireAuth, requirePlatformAdmin);
 
-function dynamicProviders() {
-  const stored = all<Record<string, unknown>>("SELECT * FROM provider_health ORDER BY provider");
+async function dynamicProviders() {
+  const stored = await all<Record<string, unknown>>("SELECT * FROM provider_health ORDER BY provider");
   const live = liveDiscoveryStatus();
   const byProvider = new Map(stored.map((row) => [String(row.provider), row]));
   byProvider.set("crawl", {
@@ -38,29 +38,29 @@ function dynamicProviders() {
   return [...byProvider.values()].sort((a, b) => String(a.provider).localeCompare(String(b.provider)));
 }
 
-router.get("/overview", (_req, res) => {
+router.get("/overview", async (_req, res) => {
   const counts = {
-    tenants: get<{ count: number }>("SELECT COUNT(*) AS count FROM tenants")?.count ?? 0,
+    tenants: (await get<{ count: number }>("SELECT COUNT(*) AS count FROM tenants"))?.count ?? 0,
     activeTenants:
-      get<{ count: number }>("SELECT COUNT(*) AS count FROM tenants WHERE status IN ('active','trialing')")?.count ?? 0,
-    users: get<{ count: number }>("SELECT COUNT(*) AS count FROM users")?.count ?? 0,
-    brands: get<{ count: number }>("SELECT COUNT(*) AS count FROM brands")?.count ?? 0,
-    assets: get<{ count: number }>("SELECT COUNT(*) AS count FROM assets")?.count ?? 0,
-    requests: get<{ count: number }>("SELECT COUNT(*) AS count FROM takedown_requests")?.count ?? 0,
-    evidence: get<{ count: number }>("SELECT COUNT(*) AS count FROM evidence_items")?.count ?? 0,
+      (await get<{ count: number }>("SELECT COUNT(*) AS count FROM tenants WHERE status IN ('active','trialing')"))?.count ?? 0,
+    users: (await get<{ count: number }>("SELECT COUNT(*) AS count FROM users"))?.count ?? 0,
+    brands: (await get<{ count: number }>("SELECT COUNT(*) AS count FROM brands"))?.count ?? 0,
+    assets: (await get<{ count: number }>("SELECT COUNT(*) AS count FROM assets"))?.count ?? 0,
+    requests: (await get<{ count: number }>("SELECT COUNT(*) AS count FROM takedown_requests"))?.count ?? 0,
+    evidence: (await get<{ count: number }>("SELECT COUNT(*) AS count FROM evidence_items"))?.count ?? 0,
     storageBytes:
-      get<{ total: number }>(
+      (await get<{ total: number }>(
         `SELECT COALESCE((SELECT SUM(size_bytes) FROM asset_versions),0)
               + COALESCE((SELECT SUM(size_bytes) FROM documents),0) AS total`,
-      )?.total ?? 0,
-    openAbuse: get<{ count: number }>("SELECT COUNT(*) AS count FROM abuse_reports WHERE status IN ('open','reviewing')")?.count ?? 0,
+      ))?.total ?? 0,
+    openAbuse: (await get<{ count: number }>("SELECT COUNT(*) AS count FROM abuse_reports WHERE status IN ('open','reviewing')"))?.count ?? 0,
   };
-  const byPlan = all("SELECT plan_id, COUNT(*) AS count FROM tenants GROUP BY plan_id ORDER BY count DESC");
-  const byStatus = all("SELECT status, COUNT(*) AS count FROM tenants GROUP BY status");
-  const requestStatuses = all("SELECT status, COUNT(*) AS count FROM takedown_requests GROUP BY status");
-  const providers = dynamicProviders();
-  const flags = all("SELECT * FROM feature_flags ORDER BY key");
-  const recentActions = all(
+  const byPlan = await all("SELECT plan_id, COUNT(*) AS count FROM tenants GROUP BY plan_id ORDER BY count DESC");
+  const byStatus = await all("SELECT status, COUNT(*) AS count FROM tenants GROUP BY status");
+  const requestStatuses = await all("SELECT status, COUNT(*) AS count FROM takedown_requests GROUP BY status");
+  const providers = await dynamicProviders();
+  const flags = await all("SELECT * FROM feature_flags ORDER BY key");
+  const recentActions = await all(
     `SELECT a.id, a.action, a.entity_type, a.created_at, t.name AS tenant_name, a.actor_email
      FROM audit_logs a LEFT JOIN tenants t ON t.id = a.tenant_id
      WHERE a.action NOT LIKE 'auth.login%'
@@ -79,8 +79,8 @@ router.get("/overview", (_req, res) => {
   });
 });
 
-router.get("/tenants", (_req, res) => {
-  const tenants = all(
+router.get("/tenants", async (_req, res) => {
+  const tenants = await all(
     `SELECT t.id, t.name, t.slug, t.plan_id, t.status, t.trial_ends_at, t.created_at,
        s.status AS subscription_status, s.provider, s.current_period_end,
        (SELECT COUNT(*) FROM memberships m WHERE m.tenant_id = t.id AND m.status = 'active') AS members,
@@ -93,7 +93,7 @@ router.get("/tenants", (_req, res) => {
   res.json({ tenants });
 });
 
-router.patch("/tenants/:id/status", (req, res, next) => {
+router.patch("/tenants/:id/status", async (req, res, next) => {
   try {
     const body = parse(
       z.object({
@@ -102,20 +102,20 @@ router.patch("/tenants/:id/status", (req, res, next) => {
       }),
       req.body,
     );
-    const tenant = get<{ id: string; name: string; status: string }>(
+    const tenant = await get<{ id: string; name: string; status: string }>(
       "SELECT id, name, status FROM tenants WHERE id = ?",
       req.params.id,
     );
     if (!tenant) throw notFound("Tenant not found.");
-    run("UPDATE tenants SET status = ?, updated_at = ? WHERE id = ?", body.status, nowIso(), tenant.id);
+    await run("UPDATE tenants SET status = ?, updated_at = ? WHERE id = ?", body.status, nowIso(), tenant.id);
     if (body.status === "cancelled") {
-      run("UPDATE subscriptions SET status = 'cancelled', updated_at = ? WHERE tenant_id = ?", nowIso(), tenant.id);
+      await run("UPDATE subscriptions SET status = 'cancelled', updated_at = ? WHERE tenant_id = ?", nowIso(), tenant.id);
     } else if (body.status === "suspended") {
-      run("UPDATE subscriptions SET status = 'suspended', updated_at = ? WHERE tenant_id = ?", nowIso(), tenant.id);
+      await run("UPDATE subscriptions SET status = 'suspended', updated_at = ? WHERE tenant_id = ?", nowIso(), tenant.id);
     } else {
-      run("UPDATE subscriptions SET status = 'active', updated_at = ? WHERE tenant_id = ?", nowIso(), tenant.id);
+      await run("UPDATE subscriptions SET status = 'active', updated_at = ? WHERE tenant_id = ?", nowIso(), tenant.id);
     }
-    recordAudit({
+    await recordAudit({
       tenantId: tenant.id,
       actor: { id: req.user!.id, email: req.user!.email },
       action: "admin.tenant.status_changed",
@@ -130,17 +130,17 @@ router.patch("/tenants/:id/status", (req, res, next) => {
   }
 });
 
-router.get("/flags", (_req, res) => {
-  res.json({ flags: all("SELECT * FROM feature_flags ORDER BY key") });
+router.get("/flags", async (_req, res) => {
+  res.json({ flags: await all("SELECT * FROM feature_flags ORDER BY key") });
 });
 
-router.patch("/flags/:key", (req, res, next) => {
+router.patch("/flags/:key", async (req, res, next) => {
   try {
     const body = parse(z.object({ enabled: z.boolean() }), req.body);
-    const flag = get<{ key: string; enabled: number }>("SELECT key, enabled FROM feature_flags WHERE key = ?", req.params.key);
+    const flag = await get<{ key: string; enabled: number }>("SELECT key, enabled FROM feature_flags WHERE key = ?", req.params.key);
     if (!flag) throw notFound("Feature flag not found.");
-    run("UPDATE feature_flags SET enabled = ?, updated_at = ? WHERE key = ?", body.enabled ? 1 : 0, nowIso(), flag.key);
-    recordAudit({
+    await run("UPDATE feature_flags SET enabled = ?, updated_at = ? WHERE key = ?", body.enabled ? 1 : 0, nowIso(), flag.key);
+    await recordAudit({
       actor: { id: req.user!.id, email: req.user!.email },
       action: "admin.feature_flag.updated",
       entityType: "feature_flag",
@@ -154,28 +154,28 @@ router.patch("/flags/:key", (req, res, next) => {
   }
 });
 
-router.get("/providers", (_req, res) => {
-  res.json({ providers: dynamicProviders() });
+router.get("/providers", async (_req, res) => {
+  res.json({ providers: await dynamicProviders() });
 });
 
-router.get("/abuse", (_req, res) => {
+router.get("/abuse", async (_req, res) => {
   res.json({
-    reports: all(
+    reports: await all(
       `SELECT * FROM abuse_reports ORDER BY CASE status WHEN 'open' THEN 1 WHEN 'reviewing' THEN 2 ELSE 3 END, created_at DESC`,
     ),
   });
 });
 
-router.patch("/abuse/:id", (req, res, next) => {
+router.patch("/abuse/:id", async (req, res, next) => {
   try {
     const body = parse(
       z.object({ status: z.enum(["open", "reviewing", "actioned", "dismissed"]) }),
       req.body,
     );
-    const report = get("SELECT id FROM abuse_reports WHERE id = ?", req.params.id);
+    const report = await get("SELECT id FROM abuse_reports WHERE id = ?", req.params.id);
     if (!report) throw notFound("Abuse report not found.");
-    run("UPDATE abuse_reports SET status = ?, updated_at = ? WHERE id = ?", body.status, nowIso(), req.params.id);
-    recordAudit({
+    await run("UPDATE abuse_reports SET status = ?, updated_at = ? WHERE id = ?", body.status, nowIso(), req.params.id);
+    await recordAudit({
       actor: { id: req.user!.id, email: req.user!.email },
       action: "admin.abuse_report.updated",
       entityType: "abuse_report",
@@ -189,11 +189,11 @@ router.patch("/abuse/:id", (req, res, next) => {
   }
 });
 
-router.get("/audit", (_req, res) => {
-  const actions = all(
+router.get("/audit", async (_req, res) => {
+  const actions = await all(
     `SELECT action, COUNT(*) AS count FROM audit_logs GROUP BY action ORDER BY count DESC LIMIT 20`,
   );
-  const recent = all(
+  const recent = await all(
     `SELECT a.id, a.action, a.entity_type, a.created_at, a.actor_email, t.name AS tenant_name
      FROM audit_logs a LEFT JOIN tenants t ON t.id = a.tenant_id ORDER BY a.created_at DESC LIMIT 100`,
   );

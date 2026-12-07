@@ -24,14 +24,14 @@ const router = (0, express_1.Router)();
  */
 router.get("/view", async (req, res, next) => {
     try {
-        const session = (0, auth_1.resolveSession)(req.cookies?.[config_1.COOKIE_NAME]);
+        const session = await (0, auth_1.resolveSession)(req.cookies?.[config_1.COOKIE_NAME]);
         if (!session)
             throw (0, errors_1.unauthorized)("Sign in to view this file.");
         const key = String(req.query.key ?? "");
         if (!key.startsWith("tenants/"))
             throw (0, errors_1.badRequest)("Invalid file key.");
         const tenantId = key.split("/")[1];
-        const membership = (0, db_1.get)("SELECT id FROM memberships WHERE tenant_id = ? AND user_id = ? AND status = 'active'", tenantId, session.id);
+        const membership = await (0, db_1.get)("SELECT id FROM memberships WHERE tenant_id = ? AND user_id = ? AND status = 'active'", tenantId, session.id);
         if (!membership)
             throw (0, errors_1.notFound)("File not found.");
         const stream = await (0, storage_1.openFileStream)(key);
@@ -68,7 +68,7 @@ router.get("/download", async (req, res, next) => {
         res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
         res.setHeader("X-Content-Type-Options", "nosniff");
         res.setHeader("Cache-Control", "private, no-store");
-        (0, audit_1.recordAudit)({
+        await (0, audit_1.recordAudit)({
             tenantId: payload.tenantId,
             actor: { id: payload.userId, email: "signed-download" },
             action: "file.download",
@@ -92,7 +92,7 @@ const abuseLimiter = (0, express_rate_limit_1.rateLimit)({
     legacyHeaders: false,
     skip: () => process.env.NODE_ENV === "test",
 });
-exports.publicRouter.post("/abuse-reports", abuseLimiter, (req, res, next) => {
+exports.publicRouter.post("/abuse-reports", abuseLimiter, async (req, res, next) => {
     try {
         const body = (0, http_1.parse)(zod_1.z.object({
             reporterEmail: zod_1.z.string().trim().email().max(254),
@@ -101,10 +101,10 @@ exports.publicRouter.post("/abuse-reports", abuseLimiter, (req, res, next) => {
             tenantSlug: zod_1.z.string().trim().max(100).optional(),
         }), req.body);
         const tenant = body.tenantSlug
-            ? (0, db_1.get)("SELECT id FROM tenants WHERE slug = ?", body.tenantSlug)
+            ? await (0, db_1.get)("SELECT id FROM tenants WHERE slug = ?", body.tenantSlug)
             : undefined;
         const id = (0, crypto_1.newId)("abuse");
-        (0, db_1.run)(`INSERT INTO abuse_reports (id, tenant_id, reporter_email, subject, details, status, created_at, updated_at)
+        await (0, db_1.run)(`INSERT INTO abuse_reports (id, tenant_id, reporter_email, subject, details, status, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, 'open', ?, ?)`, id, tenant?.id ?? null, body.reporterEmail, body.subject, body.details, (0, crypto_1.nowIso)(), (0, crypto_1.nowIso)());
         res.status(201).json({
             ok: true,

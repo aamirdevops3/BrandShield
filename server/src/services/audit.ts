@@ -16,8 +16,8 @@ export interface AuditInput {
   ip?: string | null;
 }
 
-export function recordAudit(input: AuditInput): void {
-  run(
+export async function recordAudit(input: AuditInput): Promise<void> {
+  await run(
     `INSERT INTO audit_logs (id, tenant_id, actor_id, actor_email, action, entity_type, entity_id, metadata_json, ip, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     newId("aud"),
@@ -46,8 +46,8 @@ export interface AuditRow {
   created_at: string;
 }
 
-export function listAudit(tenantId: string, limit = 100, offset = 0): AuditRow[] {
-  return all<AuditRow>(
+export async function listAudit(tenantId: string, limit = 100, offset = 0): Promise<AuditRow[]> {
+  return await all<AuditRow>(
     `SELECT * FROM audit_logs WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?`,
     tenantId,
     limit,
@@ -55,13 +55,13 @@ export function listAudit(tenantId: string, limit = 100, offset = 0): AuditRow[]
   );
 }
 
-export function auditForEntity(
+export async function auditForEntity(
   tenantId: string,
   entityType: string,
   entityId: string,
   limit = 200,
-): AuditRow[] {
-  return all<AuditRow>(
+): Promise<AuditRow[]> {
+  return await all<AuditRow>(
     `SELECT * FROM audit_logs WHERE tenant_id = ? AND entity_type = ? AND entity_id = ?
      ORDER BY created_at DESC LIMIT ?`,
     tenantId,
@@ -71,6 +71,6 @@ export function auditForEntity(
   );
 }
 
-export function countAudit(tenantId: string): number {
-  return get<{ count: number }>("SELECT COUNT(*) AS count FROM audit_logs WHERE tenant_id = ?", tenantId)?.count ?? 0;
+export async function countAudit(tenantId: string): Promise<number> {
+  return (await get<{ count: number }>("SELECT COUNT(*) AS count FROM audit_logs WHERE tenant_id = ?", tenantId))?.count ?? 0;
 }

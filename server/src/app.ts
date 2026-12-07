@@ -1,3 +1,4 @@
+import "express-async-errors";
 import express, { type Express } from "express";
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
@@ -95,16 +96,16 @@ export function createApp(): Express {
     message: { error: { code: "rate_limited", message: "Too many attempts. Wait a few minutes and try again." } },
   });
 
-  app.get("/api/health", (_req, res) => {
+  app.get("/api/health", async (_req, res) => {
     res.json({
-      ok: pingDb(),
+      ok: await pingDb(),
       version: "0.1.0",
       env: config.env,
       mockDiscovery: config.mockDiscovery,
       matchMinScore: config.matchMinScore,
       autoScan: { enabled: config.autoScanEnabled, intervalMinutes: config.autoScanIntervalMinutes, batchSize: config.autoScanBatchSize },
       outboundFetch: config.enableOutboundFetch,
-      scheduler: schedulerStatus(),
+      scheduler: await schedulerStatus(),
       time: new Date().toISOString(),
     });
   });
@@ -116,8 +117,8 @@ export function createApp(): Express {
   app.use("/api/auth/reset-password", credentialLimiter);
   app.use("/api/auth", authLimiter, authRoutes);
   app.use("/api/public", publicRouter);
-  app.get("/api/config", (_req, res) => {
-    res.json({ singleCompany: config.singleCompany, canBootstrap: canBootstrapCompany() });
+  app.get("/api/config", async (_req, res) => {
+    res.json({ singleCompany: config.singleCompany, canBootstrap: await canBootstrapCompany() });
   });
   app.use("/api/plans", saasOnly, plansRouter);
   app.use("/api/files", fileRoutes);

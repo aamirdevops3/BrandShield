@@ -55,7 +55,7 @@ describe("shopify import endpoint", () => {
         truncated: false,
       }),
     }));
-    (await import("./services/company")).bootstrapDefaultCompany();
+    await (await import("./services/company")).bootstrapDefaultCompany();
     app = (await import("./app")).createApp();
     closeDb = (await import("./db")).closeDb;
   });

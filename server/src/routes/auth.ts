@@ -46,10 +46,10 @@ const registerSchema = z.object({
   inviteToken: z.string().min(10).optional(),
 });
 
-function sendVerificationEmail(user: { id: string; email: string; display_name: string }): string {
-  const token = createEmailToken(user.id, "verify_email");
+async function sendVerificationEmail(user: { id: string; email: string; display_name: string }): Promise<string> {
+  const token = await createEmailToken(user.id, "verify_email");
   const url = `${config.appOrigin}/verify-email?token=${encodeURIComponent(token)}`;
-  enqueueEmail({
+  await enqueueEmail({
     to: user.email,
     subject: "Verify your BrandShield email",
     body: `Hello ${user.display_name},\n\nVerify your email address to create your organization:\n${url}\n\nThis link expires in 24 hours. If you did not create an account, ignore this email.`,
@@ -58,12 +58,12 @@ function sendVerificationEmail(user: { id: string; email: string; display_name: 
   return url;
 }
 
-router.post("/register", (req, res, next) => {
+router.post("/register", async (req, res, next) => {
   try {
     const body = parse(registerSchema, req.body);
     // Single-company mode: sign-up is by invitation only, except for the very
     // first account, which creates the company and becomes its Admin.
-    const bootstrap = canBootstrapCompany();
+    const bootstrap = await canBootstrapCompany();
     if (config.singleCompany && !bootstrap && !body.inviteToken) {
       throw forbidden("Registration is by invitation only. Ask an administrator to invite you.");
     }
@@ -71,20 +71,20 @@ router.post("/register", (req, res, next) => {
     if (problems.length > 0) {
       throw new AppError(422, "validation_failed", "Choose a stronger password.", problems.map((p) => ({ path: "password", message: p })));
     }
-    if (findUserByEmail(body.email)) {
+    if (await findUserByEmail(body.email)) {
       throw conflict("An account with that email already exists. Try signing in.");
     }
-    const user = createUser({
+    const user = await createUser({
       email: body.email,
       passwordHash: hashPassword(body.password),
       displayName: body.displayName,
     });
-    const verifyUrl = sendVerificationEmail(user);
-    if (bootstrap) createCompanyWithAdmin(user.id);
+    const verifyUrl = await sendVerificationEmail(user);
+    if (bootstrap) await createCompanyWithAdmin(user.id);
 
     let acceptedInvite = false;
     if (body.inviteToken) {
-      const invitation = get<{
+      const invitation = await get<{
         id: string;
         tenant_id: string;
         email: string;
@@ -101,22 +101,22 @@ router.post("/register", (req, res, next) => {
         new Date(invitation.expires_at) > new Date() &&
         invitation.email.toLowerCase() === body.email
       ) {
-        run(
-          "INSERT OR IGNORE INTO memberships (id, tenant_id, user_id, role, status, created_at) VALUES (?, ?, ?, ?, 'active', ?)",
+        await run(
+          "INSERT INTO memberships (id, tenant_id, user_id, role, status, created_at) VALUES (?, ?, ?, ?, 'active', ?) ON CONFLICT DO NOTHING",
           id("mem"),
           invitation.tenant_id,
           user.id,
           invitation.role,
           nowIso(),
         );
-        run("UPDATE invitations SET accepted_at = ? WHERE id = ?", nowIso(), invitation.id);
+        await run("UPDATE invitations SET accepted_at = ? WHERE id = ?", nowIso(), invitation.id);
         acceptedInvite = true;
       }
     }
 
-    const session = createSession(user.id, { userAgent: req.header("user-agent"), ip: clientIp(req) ?? undefined });
+    const session = await createSession(user.id, { userAgent: req.header("user-agent"), ip: clientIp(req) ?? undefined });
     res.cookie(COOKIE_NAME, session.token, sessionCookieOptions());
-    recordAudit({
+    await recordAudit({
       actor: { id: user.id, email: user.email },
       action: "auth.register",
       entityType: "user",
@@ -126,7 +126,7 @@ router.post("/register", (req, res, next) => {
     });
     res.status(201).json({
       user: publicUser(user),
-      memberships: listMembershipsForUser(user.id),
+      memberships: await listMembershipsForUser(user.id),
       verified: false,
       ...(config.isDemo ? { devVerifyUrl: verifyUrl } : {}),
       acceptedInvite,
@@ -142,12 +142,12 @@ const loginSchema = z.object({
   password: z.string().min(1).max(200),
 });
 
-router.post("/login", (req, res, next) => {
+router.post("/login", async (req, res, next) => {
   try {
     const body = parse(loginSchema, req.body);
-    const user = findUserByEmail(body.email);
+    const user = await findUserByEmail(body.email);
     if (!user || !verifyPassword(body.password, user.password_hash)) {
-      recordAudit({
+      await recordAudit({
         action: "auth.login.failed",
         entityType: "user",
         metadata: { email: body.email },
@@ -163,68 +163,68 @@ router.post("/login", (req, res, next) => {
       res.json({ mfaRequired: true, challenge });
       return;
     }
-    const session = createSession(user.id, { userAgent: req.header("user-agent"), ip: clientIp(req) ?? undefined });
+    const session = await createSession(user.id, { userAgent: req.header("user-agent"), ip: clientIp(req) ?? undefined });
     res.cookie(COOKIE_NAME, session.token, sessionCookieOptions());
-    recordAudit({
+    await recordAudit({
       actor: { id: user.id, email: user.email },
       action: "auth.login",
       entityType: "user",
       entityId: user.id,
       ip: clientIp(req),
     });
-    res.json({ user: publicUser(user), memberships: listMembershipsForUser(user.id) });
+    res.json({ user: publicUser(user), memberships: await listMembershipsForUser(user.id) });
   } catch (error) {
     next(error);
   }
 });
 
-router.post("/mfa", (req, res, next) => {
+router.post("/mfa", async (req, res, next) => {
   try {
     const body = parse(
       z.object({ challenge: z.string().min(10), code: z.string().min(6).max(8) }),
       req.body,
     );
     const userId = verifyMfaChallenge(body.challenge);
-    const user = findUserById(userId);
+    const user = await findUserById(userId);
     if (!user || !user.mfa_secret || Number(user.mfa_enabled) !== 1) {
       throw unauthorized("Multi-factor authentication is not configured. Sign in again.");
     }
     if (!verifyTotp(user.mfa_secret, body.code)) {
       throw unauthorized("That verification code is not valid. Check the time on your authenticator and try again.");
     }
-    const session = createSession(user.id, { userAgent: req.header("user-agent"), ip: clientIp(req) ?? undefined });
+    const session = await createSession(user.id, { userAgent: req.header("user-agent"), ip: clientIp(req) ?? undefined });
     res.cookie(COOKIE_NAME, session.token, sessionCookieOptions());
-    recordAudit({
+    await recordAudit({
       actor: { id: user.id, email: user.email },
       action: "auth.login.mfa",
       entityType: "user",
       entityId: user.id,
       ip: clientIp(req),
     });
-    res.json({ user: publicUser(user), memberships: listMembershipsForUser(user.id) });
+    res.json({ user: publicUser(user), memberships: await listMembershipsForUser(user.id) });
   } catch (error) {
     next(error);
   }
 });
 
-router.post("/logout", (req, res) => {
-  destroySession(req.cookies?.[COOKIE_NAME]);
+router.post("/logout", async (req, res) => {
+  await destroySession(req.cookies?.[COOKIE_NAME]);
   res.clearCookie(COOKIE_NAME, { path: "/" });
   res.json({ ok: true });
 });
 
-router.get("/me", requireAuth, (req, res) => {
-  res.json({ user: req.user, memberships: listMembershipsForUser(req.user!.id) });
+router.get("/me", requireAuth, async (req, res) => {
+  res.json({ user: req.user, memberships: await listMembershipsForUser(req.user!.id) });
 });
 
 const tokenSchema = z.object({ token: z.string().min(10) });
 
-router.post("/verify-email", (req, res, next) => {
+router.post("/verify-email", async (req, res, next) => {
   try {
     const body = parse(tokenSchema, req.body);
-    const { userId } = consumeEmailToken(body.token, "verify_email");
-    run("UPDATE users SET email_verified_at = ?, updated_at = ? WHERE id = ?", nowIso(), nowIso(), userId);
-    recordAudit({
+    const { userId } = await consumeEmailToken(body.token, "verify_email");
+    await run("UPDATE users SET email_verified_at = ?, updated_at = ? WHERE id = ?", nowIso(), nowIso(), userId);
+    await recordAudit({
       actor: req.user ? { id: req.user.id, email: req.user.email } : null,
       action: "auth.email.verified",
       entityType: "user",
@@ -237,27 +237,27 @@ router.post("/verify-email", (req, res, next) => {
   }
 });
 
-router.post("/resend-verification", requireAuth, (req, res, next) => {
+router.post("/resend-verification", requireAuth, async (req, res, next) => {
   try {
     if (req.user!.emailVerifiedAt) throw badRequest("Your email is already verified.");
-    const user = findUserById(req.user!.id);
+    const user = await findUserById(req.user!.id);
     if (!user) throw unauthorized();
-    const url = sendVerificationEmail(user);
+    const url = await sendVerificationEmail(user);
     res.json({ ok: true, ...(config.isDemo ? { devVerifyUrl: url } : {}) });
   } catch (error) {
     next(error);
   }
 });
 
-router.post("/forgot-password", (req, res, next) => {
+router.post("/forgot-password", async (req, res, next) => {
   try {
     const body = parse(z.object({ email: emailSchema }), req.body);
-    const user = findUserByEmail(body.email);
+    const user = await findUserByEmail(body.email);
     let devResetUrl: string | undefined;
     if (user) {
-      const token = createEmailToken(user.id, "reset_password");
+      const token = await createEmailToken(user.id, "reset_password");
       const url = `${config.appOrigin}/reset-password?token=${encodeURIComponent(token)}`;
-      enqueueEmail({
+      await enqueueEmail({
         to: user.email,
         subject: "Reset your BrandShield password",
         body: `Hello ${user.display_name},\n\nUse this link to choose a new password:\n${url}\n\nThis link expires in 60 minutes. If you did not request a reset, you can ignore this email.`,
@@ -275,7 +275,7 @@ router.post("/forgot-password", (req, res, next) => {
   }
 });
 
-router.post("/reset-password", (req, res, next) => {
+router.post("/reset-password", async (req, res, next) => {
   try {
     const body = parse(
       z.object({ token: z.string().min(10), password: passwordSchema }),
@@ -285,10 +285,10 @@ router.post("/reset-password", (req, res, next) => {
     if (problems.length > 0) {
       throw new AppError(422, "validation_failed", "Choose a stronger password.", problems.map((p) => ({ path: "password", message: p })));
     }
-    const { userId } = consumeEmailToken(body.token, "reset_password");
-    run("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?", hashPassword(body.password), nowIso(), userId);
-    run("DELETE FROM sessions WHERE user_id = ?", userId);
-    recordAudit({
+    const { userId } = await consumeEmailToken(body.token, "reset_password");
+    await run("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?", hashPassword(body.password), nowIso(), userId);
+    await run("DELETE FROM sessions WHERE user_id = ?", userId);
+    await recordAudit({
       action: "auth.password.reset",
       entityType: "user",
       entityId: userId,
@@ -300,13 +300,13 @@ router.post("/reset-password", (req, res, next) => {
   }
 });
 
-router.post("/change-password", requireAuth, (req, res, next) => {
+router.post("/change-password", requireAuth, async (req, res, next) => {
   try {
     const body = parse(
       z.object({ currentPassword: z.string().min(1), newPassword: passwordSchema }),
       req.body,
     );
-    const user = findUserById(req.user!.id);
+    const user = await findUserById(req.user!.id);
     if (!user || !verifyPassword(body.currentPassword, user.password_hash)) {
       throw unauthorized("Your current password is incorrect.");
     }
@@ -314,9 +314,9 @@ router.post("/change-password", requireAuth, (req, res, next) => {
     if (problems.length > 0) {
       throw new AppError(422, "validation_failed", "Choose a stronger password.", problems.map((p) => ({ path: "newPassword", message: p })));
     }
-    run("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?", hashPassword(body.newPassword), nowIso(), user.id);
-    run("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?", user.id, sha256(req.cookies?.[COOKIE_NAME] ?? ""));
-    recordAudit({
+    await run("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?", hashPassword(body.newPassword), nowIso(), user.id);
+    await run("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?", user.id, sha256(req.cookies?.[COOKIE_NAME] ?? ""));
+    await recordAudit({
       actor: { id: user.id, email: user.email },
       action: "auth.password.changed",
       entityType: "user",
@@ -329,24 +329,24 @@ router.post("/change-password", requireAuth, (req, res, next) => {
   }
 });
 
-router.post("/mfa/setup", requireAuth, (req, res, next) => {
+router.post("/mfa/setup", requireAuth, async (req, res, next) => {
   try {
     const secret = generateTotpSecret();
-    run("UPDATE users SET mfa_secret = ?, updated_at = ? WHERE id = ?", secret, nowIso(), req.user!.id);
+    await run("UPDATE users SET mfa_secret = ?, updated_at = ? WHERE id = ?", secret, nowIso(), req.user!.id);
     res.json({ secret, uri: totpUri(secret, req.user!.email) });
   } catch (error) {
     next(error);
   }
 });
 
-router.post("/mfa/enable", requireAuth, (req, res, next) => {
+router.post("/mfa/enable", requireAuth, async (req, res, next) => {
   try {
     const body = parse(z.object({ code: z.string().min(6).max(8) }), req.body);
-    const user = findUserById(req.user!.id);
+    const user = await findUserById(req.user!.id);
     if (!user?.mfa_secret) throw badRequest("Start the MFA setup first.");
     if (!verifyTotp(user.mfa_secret, body.code)) throw badRequest("That code is not valid. Try the current code.");
-    run("UPDATE users SET mfa_enabled = 1, updated_at = ? WHERE id = ?", nowIso(), user.id);
-    recordAudit({
+    await run("UPDATE users SET mfa_enabled = 1, updated_at = ? WHERE id = ?", nowIso(), user.id);
+    await recordAudit({
       actor: { id: user.id, email: user.email },
       action: "auth.mfa.enabled",
       entityType: "user",
@@ -359,17 +359,17 @@ router.post("/mfa/enable", requireAuth, (req, res, next) => {
   }
 });
 
-router.post("/mfa/disable", requireAuth, (req, res, next) => {
+router.post("/mfa/disable", requireAuth, async (req, res, next) => {
   try {
     const body = parse(z.object({ password: z.string().min(1) }), req.body);
-    const user = findUserById(req.user!.id);
+    const user = await findUserById(req.user!.id);
     if (!user || !verifyPassword(body.password, user.password_hash)) {
       throw unauthorized("Your password is incorrect.");
     }
-    run("UPDATE users SET mfa_enabled = 0, mfa_secret = NULL, updated_at = ? WHERE id = ?", nowIso(), user.id);
-    const membership = get<{ tenant_id: string }>("SELECT tenant_id FROM memberships WHERE user_id = ? LIMIT 1", user.id);
+    await run("UPDATE users SET mfa_enabled = 0, mfa_secret = NULL, updated_at = ? WHERE id = ?", nowIso(), user.id);
+    const membership = await get<{ tenant_id: string }>("SELECT tenant_id FROM memberships WHERE user_id = ? LIMIT 1", user.id);
     if (membership) {
-      notifyUser({
+      await notifyUser({
         tenantId: membership.tenant_id,
         userId: user.id,
         type: "security.mfa_disabled",
@@ -377,7 +377,7 @@ router.post("/mfa/disable", requireAuth, (req, res, next) => {
         body: "MFA was disabled on your account. If this was not you, reset your password immediately.",
       });
     }
-    recordAudit({
+    await recordAudit({
       actor: { id: user.id, email: user.email },
       action: "auth.mfa.disabled",
       entityType: "user",

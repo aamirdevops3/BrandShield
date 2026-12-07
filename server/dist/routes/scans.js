@@ -16,20 +16,20 @@ const usage_1 = require("../services/usage");
 const audit_1 = require("../services/audit");
 const router = (0, express_1.Router)();
 /** Background automation: the Automatic scanning and Scheduled scans switches, with live status. */
-router.get("/automation", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("scans.view"), (req, res) => {
-    res.json((0, automation_1.automationStatus)(req.tenant.id));
+router.get("/automation", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("scans.view"), async (req, res) => {
+    res.json(await (0, automation_1.automationStatus)(req.tenant.id));
 });
-router.put("/automation", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("scans.manage"), (req, res, next) => {
+router.put("/automation", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("scans.manage"), async (req, res, next) => {
     try {
         const body = (0, http_1.parse)(zod_1.z.object({ autoScan: zod_1.z.boolean().optional(), scheduledScans: zod_1.z.boolean().optional() }).refine((value) => value.autoScan !== undefined || value.scheduledScans !== undefined, { message: "Send autoScan and/or scheduledScans." }), req.body);
         if (body.autoScan === true && !config_1.config.autoScanEnabled) {
             throw (0, errors_1.badRequest)("Automatic scanning is disabled on this deployment (AUTO_SCAN_ENABLED=false in the server .env).");
         }
         if (body.scheduledScans === true)
-            (0, usage_1.assertScheduledScans)(req.tenant.id);
-        const before = (0, automation_1.automationStatus)(req.tenant.id);
-        (0, automation_1.setAutomation)(req.tenant.id, body);
-        (0, audit_1.recordAudit)({
+            await (0, usage_1.assertScheduledScans)(req.tenant.id);
+        const before = await (0, automation_1.automationStatus)(req.tenant.id);
+        await (0, automation_1.setAutomation)(req.tenant.id, body);
+        await (0, audit_1.recordAudit)({
             tenantId: req.tenant.id,
             actor: { id: req.user.id, email: req.user.email },
             action: "scan.automation.changed",
@@ -41,14 +41,14 @@ router.put("/automation", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.r
             },
             ip: (0, http_1.clientIp)(req),
         });
-        res.json((0, automation_1.automationStatus)(req.tenant.id));
+        res.json(await (0, automation_1.automationStatus)(req.tenant.id));
     }
     catch (error) {
         next(error);
     }
 });
-router.get("/providers", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("scans.view"), (_req, res) => {
-    const resolvedSearch = (0, searchConfig_1.resolveSearchConfig)(_req.tenant.id);
+router.get("/providers", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("scans.view"), async (_req, res) => {
+    const resolvedSearch = await (0, searchConfig_1.resolveSearchConfig)(_req.tenant.id);
     const live = (0, webDiscovery_1.liveDiscoveryStatus)(resolvedSearch.runtime);
     const lens = live.searchMode === "lens";
     res.json({
@@ -88,7 +88,7 @@ router.get("/providers", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.re
             },
         ],
         defaultProvider: live.crawlAvailable ? "crawl" : live.searchAvailable ? "search" : "manual",
-        scheduledScansIncluded: (0, usage_1.getLimits)(_req.tenant.id).scheduledScans,
+        scheduledScansIncluded: (await (0, usage_1.getLimits)(_req.tenant.id)).scheduledScans,
         maxCrawlPages: config_1.config.crawlMaxPages,
         defaultCrawlPages: config_1.config.crawlDefaultPages,
         liveDiscovery: live,
@@ -132,14 +132,14 @@ router.post("/", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePer
         res.status(201).json({
             scanId: result.scanId,
             matchCount: result.matchCount,
-            scan: (0, db_1.get)("SELECT * FROM scans WHERE id = ?", result.scanId),
+            scan: await (0, db_1.get)("SELECT * FROM scans WHERE id = ?", result.scanId),
         });
     }
     catch (error) {
         next(error);
     }
 });
-router.get("/", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("scans.view"), (req, res) => {
+router.get("/", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("scans.view"), async (req, res) => {
     const filters = ["s.tenant_id = ?"];
     const params = [req.tenant.id];
     if (req.query.brandId) {
@@ -150,7 +150,7 @@ router.get("/", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePerm
         filters.push("s.status = ?");
         params.push(req.query.status);
     }
-    const scans = (0, db_1.all)(`SELECT s.*, b.brand_name,
+    const scans = await (0, db_1.all)(`SELECT s.*, b.brand_name,
        (SELECT COUNT(*) FROM scan_results sr WHERE sr.scan_id = s.id) AS results,
        (SELECT COUNT(*) FROM matches m JOIN scan_results sr ON sr.id = m.scan_result_id WHERE sr.scan_id = s.id) AS matches,
        (SELECT COUNT(*) FROM matches m JOIN scan_results sr ON sr.id = m.scan_result_id
@@ -159,23 +159,23 @@ router.get("/", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePerm
      WHERE ${filters.join(" AND ")} ORDER BY s.created_at DESC LIMIT 100`, ...params);
     res.json({ scans });
 });
-router.get("/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("scans.view"), (req, res, next) => {
+router.get("/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("scans.view"), async (req, res, next) => {
     try {
-        const scan = (0, db_1.get)(`SELECT s.*, b.brand_name, u.display_name AS created_by_name
+        const scan = await (0, db_1.get)(`SELECT s.*, b.brand_name, u.display_name AS created_by_name
        FROM scans s JOIN brands b ON b.id = s.brand_id LEFT JOIN users u ON u.id = s.created_by
        WHERE s.id = ? AND s.tenant_id = ?`, req.params.id, req.tenant.id);
         if (!scan)
             throw (0, errors_1.notFound)("Scan not found.");
-        const results = (0, db_1.all)(`SELECT sr.*, a.title AS asset_title, a.id AS matched_asset_id,
+        const results = await (0, db_1.all)(`SELECT sr.*,
+         (SELECT a.title FROM matches m JOIN assets a ON a.id = m.asset_id WHERE m.scan_result_id = sr.id ORDER BY m.score DESC LIMIT 1) AS asset_title,
+         (SELECT m.asset_id FROM matches m WHERE m.scan_result_id = sr.id ORDER BY m.score DESC LIMIT 1) AS matched_asset_id,
          (SELECT COUNT(*) FROM matches m WHERE m.scan_result_id = sr.id) AS match_count,
          (SELECT MAX(score) FROM matches m WHERE m.scan_result_id = sr.id) AS top_score,
          (SELECT priority FROM matches m WHERE m.scan_result_id = sr.id ORDER BY score DESC LIMIT 1) AS top_priority,
          (SELECT id FROM matches m WHERE m.scan_result_id = sr.id ORDER BY score DESC LIMIT 1) AS top_match_id
        FROM scan_results sr
-       LEFT JOIN matches m ON m.scan_result_id = sr.id
-       LEFT JOIN assets a ON a.id = m.asset_id
        WHERE sr.scan_id = ? AND sr.tenant_id = ?
-       GROUP BY sr.id ORDER BY top_score DESC`, req.params.id, req.tenant.id);
+       ORDER BY top_score DESC NULLS LAST`, req.params.id, req.tenant.id);
         res.json({
             scan,
             results,
@@ -185,16 +185,16 @@ router.get("/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requireP
         next(error);
     }
 });
-router.post("/:id/cancel", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("scans.manage"), (req, res, next) => {
+router.post("/:id/cancel", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("scans.manage"), async (req, res, next) => {
     try {
-        const scan = (0, db_1.get)("SELECT id, status FROM scans WHERE id = ? AND tenant_id = ?", req.params.id, req.tenant.id);
+        const scan = await (0, db_1.get)("SELECT id, status FROM scans WHERE id = ? AND tenant_id = ?", req.params.id, req.tenant.id);
         if (!scan)
             throw (0, errors_1.notFound)("Scan not found.");
         if (!["queued", "running"].includes(scan.status)) {
             throw (0, errors_1.badRequest)("Only queued or running scans can be cancelled.");
         }
-        (0, db_1.run)("UPDATE scans SET status = 'cancelled', finished_at = ? WHERE id = ?", (0, crypto_1.nowIso)(), scan.id);
-        (0, audit_1.recordAudit)({
+        await (0, db_1.run)("UPDATE scans SET status = 'cancelled', finished_at = ? WHERE id = ?", (0, crypto_1.nowIso)(), scan.id);
+        await (0, audit_1.recordAudit)({
             tenantId: req.tenant.id,
             actor: { id: req.user.id, email: req.user.email },
             action: "scan.cancelled",
@@ -209,14 +209,14 @@ router.post("/:id/cancel", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.
     }
 });
 /* -------------------------------- schedules ------------------------------- */
-router.get("/schedules/list", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("scans.view"), (req, res) => {
-    const schedules = (0, db_1.all)(`SELECT s.*, b.brand_name FROM scan_schedules s JOIN brands b ON b.id = s.brand_id
+router.get("/schedules/list", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("scans.view"), async (req, res) => {
+    const schedules = await (0, db_1.all)(`SELECT s.*, b.brand_name FROM scan_schedules s JOIN brands b ON b.id = s.brand_id
      WHERE s.tenant_id = ? ORDER BY s.created_at DESC`, req.tenant.id);
     res.json({ schedules });
 });
-router.post("/schedules", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("scans.manage"), (req, res, next) => {
+router.post("/schedules", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("scans.manage"), async (req, res, next) => {
     try {
-        (0, usage_1.assertScheduledScans)(req.tenant.id);
+        await (0, usage_1.assertScheduledScans)(req.tenant.id);
         const body = (0, http_1.parse)(zod_1.z.object({
             brandId: zod_1.z.string().min(3),
             provider: zod_1.z.enum(["crawl", "search", "manual"]).default("crawl"),
@@ -229,7 +229,7 @@ router.post("/schedules", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.r
             throw (0, errors_1.badRequest)("Manual inspection is for one-off URLs. Choose live crawl or search API for a schedule.");
         }
         const live = (0, webDiscovery_1.liveDiscoveryStatus)();
-        const tenantSearch = (0, searchConfig_1.resolveSearchConfig)(req.tenant.id);
+        const tenantSearch = await (0, searchConfig_1.resolveSearchConfig)(req.tenant.id);
         if (body.provider === "crawl") {
             if (!live.crawlAvailable)
                 throw (0, errors_1.badRequest)("Live crawl discovery is disabled on this deployment.");
@@ -239,7 +239,7 @@ router.post("/schedules", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.r
         if (body.provider === "search" && !tenantSearch.runtime) {
             throw (0, errors_1.badRequest)(tenantSearch.message || "Internet-wide search discovery is not configured. Connect a provider in Settings → Integrations first.");
         }
-        const brand = (0, db_1.get)("SELECT id FROM brands WHERE id = ? AND tenant_id = ?", body.brandId, req.tenant.id);
+        const brand = await (0, db_1.get)("SELECT id FROM brands WHERE id = ? AND tenant_id = ?", body.brandId, req.tenant.id);
         if (!brand)
             throw (0, errors_1.badRequest)("Select a brand in this organization.");
         const id = (0, crypto_1.newId)("sch");
@@ -249,9 +249,9 @@ router.post("/schedules", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.r
             ...(body.provider === "crawl" ? { seedUrls: body.seedUrls?.slice(0, 5), maxPages } : {}),
             ...(body.provider === "search" ? { searchQueries: body.searchQueries?.slice(0, 5), maxPages } : {}),
         });
-        (0, db_1.run)(`INSERT INTO scan_schedules (id, tenant_id, brand_id, provider, cadence, enabled, next_run_at, created_by, created_at, query_json)
+        await (0, db_1.run)(`INSERT INTO scan_schedules (id, tenant_id, brand_id, provider, cadence, enabled, next_run_at, created_by, created_at, query_json)
        VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`, id, req.tenant.id, body.brandId, body.provider, body.cadence, nextRun, req.user.id, (0, crypto_1.nowIso)(), queryJson);
-        (0, audit_1.recordAudit)({
+        await (0, audit_1.recordAudit)({
             tenantId: req.tenant.id,
             actor: { id: req.user.id, email: req.user.email },
             action: "scan.schedule.created",
@@ -260,22 +260,22 @@ router.post("/schedules", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.r
             metadata: { brandId: body.brandId, cadence: body.cadence, provider: body.provider, maxPages },
             ip: (0, http_1.clientIp)(req),
         });
-        res.status(201).json({ schedule: (0, db_1.get)("SELECT * FROM scan_schedules WHERE id = ?", id) });
+        res.status(201).json({ schedule: await (0, db_1.get)("SELECT * FROM scan_schedules WHERE id = ?", id) });
     }
     catch (error) {
         next(error);
     }
 });
-router.patch("/schedules/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("scans.manage"), (req, res, next) => {
+router.patch("/schedules/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("scans.manage"), async (req, res, next) => {
     try {
-        (0, usage_1.assertScheduledScans)(req.tenant.id);
-        const existing = (0, db_1.get)("SELECT id, cadence, enabled FROM scan_schedules WHERE id = ? AND tenant_id = ?", req.params.id, req.tenant.id);
+        await (0, usage_1.assertScheduledScans)(req.tenant.id);
+        const existing = await (0, db_1.get)("SELECT id, cadence, enabled FROM scan_schedules WHERE id = ? AND tenant_id = ?", req.params.id, req.tenant.id);
         if (!existing)
             throw (0, errors_1.notFound)("Schedule not found.");
         const body = (0, http_1.parse)(zod_1.z.object({ enabled: zod_1.z.boolean().optional(), cadence: zod_1.z.enum(["daily", "weekly"]).optional() }), req.body);
         const cadence = body.cadence ?? existing.cadence;
-        (0, db_1.run)("UPDATE scan_schedules SET enabled = COALESCE(?, enabled), cadence = ?, next_run_at = ? WHERE id = ?", body.enabled === undefined ? null : body.enabled ? 1 : 0, cadence, (0, discovery_1.scheduleNext)(cadence), existing.id);
-        (0, audit_1.recordAudit)({
+        await (0, db_1.run)("UPDATE scan_schedules SET enabled = COALESCE(?, enabled), cadence = ?, next_run_at = ? WHERE id = ?", body.enabled === undefined ? null : body.enabled ? 1 : 0, cadence, (0, discovery_1.scheduleNext)(cadence), existing.id);
+        await (0, audit_1.recordAudit)({
             tenantId: req.tenant.id,
             actor: { id: req.user.id, email: req.user.email },
             action: "scan.schedule.updated",
@@ -284,19 +284,19 @@ router.patch("/schedules/:id", auth_1.requireAuth, auth_1.requireTenant, (0, aut
             metadata: { enabled: body.enabled, cadence },
             ip: (0, http_1.clientIp)(req),
         });
-        res.json({ schedule: (0, db_1.get)("SELECT * FROM scan_schedules WHERE id = ?", existing.id) });
+        res.json({ schedule: await (0, db_1.get)("SELECT * FROM scan_schedules WHERE id = ?", existing.id) });
     }
     catch (error) {
         next(error);
     }
 });
-router.delete("/schedules/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("scans.manage"), (req, res, next) => {
+router.delete("/schedules/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("scans.manage"), async (req, res, next) => {
     try {
-        const existing = (0, db_1.get)("SELECT id FROM scan_schedules WHERE id = ? AND tenant_id = ?", req.params.id, req.tenant.id);
+        const existing = await (0, db_1.get)("SELECT id FROM scan_schedules WHERE id = ? AND tenant_id = ?", req.params.id, req.tenant.id);
         if (!existing)
             throw (0, errors_1.notFound)("Schedule not found.");
-        (0, db_1.run)("DELETE FROM scan_schedules WHERE id = ?", req.params.id);
-        (0, audit_1.recordAudit)({
+        await (0, db_1.run)("DELETE FROM scan_schedules WHERE id = ?", req.params.id);
+        await (0, audit_1.recordAudit)({
             tenantId: req.tenant.id,
             actor: { id: req.user.id, email: req.user.email },
             action: "scan.schedule.deleted",
@@ -312,8 +312,8 @@ router.delete("/schedules/:id", auth_1.requireAuth, auth_1.requireTenant, (0, au
 });
 router.post("/schedules/:id/run", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("scans.manage"), async (req, res, next) => {
     try {
-        (0, usage_1.assertScheduledScans)(req.tenant.id);
-        const schedule = (0, db_1.get)("SELECT id, brand_id, provider, cadence, query_json FROM scan_schedules WHERE id = ? AND tenant_id = ?", req.params.id, req.tenant.id);
+        await (0, usage_1.assertScheduledScans)(req.tenant.id);
+        const schedule = await (0, db_1.get)("SELECT id, brand_id, provider, cadence, query_json FROM scan_schedules WHERE id = ? AND tenant_id = ?", req.params.id, req.tenant.id);
         if (!schedule)
             throw (0, errors_1.notFound)("Schedule not found.");
         let query = {};
@@ -333,7 +333,7 @@ router.post("/schedules/:id/run", auth_1.requireAuth, auth_1.requireTenant, (0, 
             searchQueries: query.searchQueries,
             maxPages: query.maxPages,
         });
-        (0, db_1.run)("UPDATE scan_schedules SET last_run_at = ?, next_run_at = ? WHERE id = ?", (0, crypto_1.nowIso)(), (0, discovery_1.scheduleNext)(schedule.cadence), schedule.id);
+        await (0, db_1.run)("UPDATE scan_schedules SET last_run_at = ?, next_run_at = ? WHERE id = ?", (0, crypto_1.nowIso)(), (0, discovery_1.scheduleNext)(schedule.cadence), schedule.id);
         res.status(201).json(result);
     }
     catch (error) {

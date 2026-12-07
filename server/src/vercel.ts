@@ -7,18 +7,25 @@ import { bootstrapDefaultCompany, normalizeRolesForSingleCompany } from "./servi
 
 // Vercel serverless entry. The Express app is created once per warm instance.
 // There is no long-running process here, so the scheduler is intentionally not started.
-let app: Express | null = null;
+let appPromise: Promise<Express> | null = null;
 
-function init(): Express {
-  if (app) return app;
-  fs.mkdirSync(storageRoot(), { recursive: true });
-  getDb();
-  normalizeRolesForSingleCompany();
-  bootstrapDefaultCompany();
-  app = createApp();
-  return app;
+function init(): Promise<Express> {
+  if (!appPromise) {
+    appPromise = (async () => {
+      if (!process.env.BLOB_READ_WRITE_TOKEN) fs.mkdirSync(storageRoot(), { recursive: true });
+      await getDb();
+      await normalizeRolesForSingleCompany();
+      await bootstrapDefaultCompany();
+      return createApp();
+    })().catch((error) => {
+      appPromise = null; // let the next request retry a failed cold start
+      throw error;
+    });
+  }
+  return appPromise;
 }
 
-export default function handler(req: unknown, res: unknown): void {
-  (init() as unknown as (req: unknown, res: unknown) => void)(req, res);
+export default async function handler(req: unknown, res: unknown): Promise<void> {
+  const app = await init();
+  (app as unknown as (req: unknown, res: unknown) => void)(req, res);
 }

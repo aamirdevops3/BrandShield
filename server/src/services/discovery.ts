@@ -74,8 +74,8 @@ const MOCK_DOMAINS = [
   "print-on-demand.example",
 ];
 
-export function assetsForScan(tenantId: string, brandId: string): AssetForScan[] {
-  return all<AssetForScan>(
+export async function assetsForScan(tenantId: string, brandId: string): Promise<AssetForScan[]> {
+  return await all<AssetForScan>(
     `SELECT a.id, a.brand_id, a.title, a.asset_type, a.sku, a.collection, a.dhash, a.ahash, a.avg_color,
             a.width, a.height, v.object_key, v.thumb_key
      FROM assets a
@@ -87,8 +87,8 @@ export function assetsForScan(tenantId: string, brandId: string): AssetForScan[]
   );
 }
 
-function tenantThresholds(tenantId: string): { high: number; medium: number } {
-  const row = get<{ settings_json: string }>("SELECT settings_json FROM tenants WHERE id = ?", tenantId);
+async function tenantThresholds(tenantId: string): Promise<{ high: number; medium: number }> {
+  const row = await get<{ settings_json: string }>("SELECT settings_json FROM tenants WHERE id = ?", tenantId);
   let settings: TenantSettings = {};
   try {
     settings = JSON.parse(row?.settings_json ?? "{}") as TenantSettings;
@@ -188,7 +188,7 @@ async function manualDiscovery(
   }
   const inspected = await inspectImage(image.buffer);
   const features = await extractFeatures(image.buffer);
-  assertStorage(tenantId, image.buffer.length);
+  await assertStorage(tenantId, image.buffer.length);
   const extension = inspected.format === "jpeg" ? "jpg" : inspected.format;
   const key = `tenants/${tenantId}/scans/${scanId}/manual-source.${extension}`;
   await saveBuffer(key, image.buffer);
@@ -215,8 +215,8 @@ async function manualDiscovery(
   ];
 }
 
-export function recoverInterruptedScans(): number {
-  const result = run(
+export async function recoverInterruptedScans(): Promise<number> {
+  const result = await run(
     `UPDATE scans SET status = 'failed', finished_at = ?, coverage_note = ?, error = ?
      WHERE status IN ('queued','running')`,
     nowIso(),
@@ -248,14 +248,14 @@ export async function createAndRunScan(input: RunScanInput): Promise<{
   matchCount: number;
   takedown: { created: number } | null;
 }> {
-  const brand = get<{ id: string; brand_name: string; tenant_id: string; website: string | null }>(
+  const brand = await get<{ id: string; brand_name: string; tenant_id: string; website: string | null }>(
     "SELECT id, brand_name, tenant_id, website FROM brands WHERE id = ? AND tenant_id = ?",
     input.brandId,
     input.tenantId,
   );
   if (!brand) throw notFound("Brand not found.");
 
-  let assets = assetsForScan(input.tenantId, input.brandId);
+  let assets = await assetsForScan(input.tenantId, input.brandId);
   if (input.assetIds && input.assetIds.length > 0) {
     const allowed = new Set(input.assetIds);
     assets = assets.filter((asset) => allowed.has(asset.id));
@@ -272,7 +272,7 @@ export async function createAndRunScan(input: RunScanInput): Promise<{
     if (!config.mockDiscovery) {
       throw badRequest("The mock discovery provider is disabled on this deployment.");
     }
-    const mockFlag = get<{ enabled: number }>("SELECT enabled FROM feature_flags WHERE key = 'mock_discovery'");
+    const mockFlag = await get<{ enabled: number }>("SELECT enabled FROM feature_flags WHERE key = 'mock_discovery'");
     if (!mockFlag || mockFlag.enabled === 0) {
       throw badRequest("The mock discovery provider is disabled on this deployment.");
     }
@@ -291,7 +291,7 @@ export async function createAndRunScan(input: RunScanInput): Promise<{
     }
   }
   if (input.provider === "search") {
-    const resolved = resolveSearchConfig(input.tenantId);
+    const resolved = await resolveSearchConfig(input.tenantId);
     if (!resolved.runtime) {
       throw badRequest(
         resolved.message ||
@@ -304,7 +304,7 @@ export async function createAndRunScan(input: RunScanInput): Promise<{
   const maxPages = webProvider
     ? Math.min(config.crawlMaxPages, Math.max(1, input.maxPages ?? config.crawlDefaultPages))
     : 0;
-  const searchConfig = input.provider === "search" ? resolveSearchConfig(input.tenantId).runtime : null;
+  const searchConfig = input.provider === "search" ? (await resolveSearchConfig(input.tenantId)).runtime : null;
   // Google Lens image-search scans (Serper.dev, SearchAPI.io, SerpAPI) are image-only: no product-name text queries.
   const imageOnly = input.provider === "search" && isLensProvider(searchConfig?.provider);
   const generatedQueries = imageOnly
@@ -313,7 +313,7 @@ export async function createAndRunScan(input: RunScanInput): Promise<{
       ? generateSearchQueries(brand.brand_name, assets)
       : input.searchQueries ?? [];
   const cost = scanCostForAssetCount(assets.length) + (webProvider ? Math.ceil(maxPages / 3) : 0);
-  assertScanCredits(input.tenantId, cost);
+  await assertScanCredits(input.tenantId, cost);
 
   const scanId = input.scanId ?? newId("scn");
   const startedAt = nowIso();
@@ -350,7 +350,7 @@ export async function createAndRunScan(input: RunScanInput): Promise<{
     ...(input.provider === "manual" ? { pageUrl: input.manualPageUrl, imageUrl: input.manualImageUrl } : {}),
   });
 
-  run(
+  await run(
     `INSERT INTO scans (id, tenant_id, brand_id, mode, provider, provider_is_mock, status, query_json,
        scheduled_at, started_at, coverage_note, coverage_json, created_by, created_at)
      VALUES (?, ?, ?, ?, ?, ?, 'running', ?, NULL, ?, ?, ?, ?, ?)`,
@@ -382,7 +382,7 @@ export async function createAndRunScan(input: RunScanInput): Promise<{
         input.manualImageUrl as string,
       );
     } else {
-      assertStorage(input.tenantId, Math.min(24_000_000, maxPages * 2_000_000));
+      await assertStorage(input.tenantId, Math.min(24_000_000, maxPages * 2_000_000));
       const scannableAssets: ScannableAsset[] = assets.map((asset) => ({
         ...asset,
         features: {
@@ -410,7 +410,7 @@ export async function createAndRunScan(input: RunScanInput): Promise<{
       webCoverage = outcome.coverage;
     }
 
-    const thresholds = tenantThresholds(input.tenantId);
+    const thresholds = await tenantThresholds(input.tenantId);
 
     // Live crawl/search scans keep only results that are at least MATCH_MIN_SCORE
     // (default 70) similar to a protected asset, and never repeat a URL: not within
@@ -421,7 +421,7 @@ export async function createAndRunScan(input: RunScanInput): Promise<{
     if (webProvider) {
       const owned = ownedDomains(brand.website);
       const known = new Set(
-        all<{ found_url: string }>("SELECT found_url FROM scan_results WHERE tenant_id = ?", input.tenantId).map((row) =>
+        (await all<{ found_url: string }>("SELECT found_url FROM scan_results WHERE tenant_id = ?", input.tenantId)).map((row) =>
           normalizeUrlKey(row.found_url),
         ),
       );
@@ -467,10 +467,10 @@ export async function createAndRunScan(input: RunScanInput): Promise<{
     let matchCount = 0;
     let highPriorityNotified = 0;
 
-    tx(() => {
+    await tx(async () => {
       for (const item of items) {
         const resultId = newId("res");
-        run(
+        await run(
           `INSERT INTO scan_results (id, tenant_id, scan_id, found_url, domain, page_title, image_url,
              image_object_key, discovered_at, provider_ref, is_mock, raw_json)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -511,7 +511,7 @@ export async function createAndRunScan(input: RunScanInput): Promise<{
 
         for (const { asset, comparison } of scored) {
           const matchId = newId("mat");
-          run(
+          await run(
             `INSERT INTO matches (id, tenant_id, scan_result_id, asset_id, score, priority, signals_json,
                model_version, review_status, created_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
@@ -529,13 +529,13 @@ export async function createAndRunScan(input: RunScanInput): Promise<{
           // Detections are leads. Only results at the match threshold are stored; those become
           // takedown requests after the scan completes (see autoTakedownForScan below).
           if (comparison.priority === "high" && highPriorityNotified < 3) {
-            notifyHighPriorityDetection(input.tenantId, brand.brand_name, matchId, comparison.score);
+            await notifyHighPriorityDetection(input.tenantId, brand.brand_name, matchId, comparison.score);
             highPriorityNotified += 1;
           }
         }
       }
 
-      run(
+      await run(
         "UPDATE scans SET status = 'completed', finished_at = ?, result_count = ?, usage_credits = ?, coverage_note = ?, coverage_json = ? WHERE id = ?",
         nowIso(),
         items.length,
@@ -558,10 +558,10 @@ export async function createAndRunScan(input: RunScanInput): Promise<{
         ),
         scanId,
       );
-      recordUsage(input.tenantId, "scan_credit", cost, scanId, `${input.provider} scan`);
+      await recordUsage(input.tenantId, "scan_credit", cost, scanId, `${input.provider} scan`);
     });
 
-    recordAudit({
+    await recordAudit({
       tenantId: input.tenantId,
       actor: input.actor,
       action: `scan.run.${input.provider}`,
@@ -597,7 +597,7 @@ export async function createAndRunScan(input: RunScanInput): Promise<{
     let takedown: { created: number } | null = null;
     if (input.provider !== "mock") {
       try {
-        const auto = autoTakedownForScan({ tenantId: input.tenantId, scanId, actor: input.actor });
+        const auto = await autoTakedownForScan({ tenantId: input.tenantId, scanId, actor: input.actor });
         takedown = { created: auto.created };
       } catch (takedownError) {
         console.error("Automatic takedown failed", takedownError);
@@ -607,13 +607,13 @@ export async function createAndRunScan(input: RunScanInput): Promise<{
     return { scanId, matchCount, takedown };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown scan failure";
-    run(
+    await run(
       "UPDATE scans SET status = 'failed', finished_at = ?, error = ? WHERE id = ?",
       nowIso(),
       message.slice(0, 500),
       scanId,
     );
-    recordAudit({
+    await recordAudit({
       tenantId: input.tenantId,
       actor: input.actor,
       action: "scan.failed",

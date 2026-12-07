@@ -4,6 +4,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 const node_fs_1 = __importDefault(require("node:fs"));
+const node_path_1 = __importDefault(require("node:path"));
 const node_crypto_1 = __importDefault(require("node:crypto"));
 const sharp_1 = __importDefault(require("sharp"));
 const config_1 = require("../config");
@@ -23,23 +24,23 @@ function isoDaysAgo(days, hour = 10) {
     date.setUTCHours(hour, 0, 0, 0);
     return date.toISOString();
 }
-function insertUser(input) {
+async function insertUser(input) {
     const id = (0, crypto_1.newId)("usr");
     const created = isoDaysAgo(40);
-    (0, index_1.run)(`INSERT INTO users (id, email, password_hash, display_name, status, email_verified_at, is_platform_admin,
+    await (0, index_1.run)(`INSERT INTO users (id, email, password_hash, display_name, status, email_verified_at, is_platform_admin,
        mfa_enabled, notification_prefs_json, created_at, updated_at)
      VALUES (?, ?, ?, ?, 'active', ?, ?, 0, '{"emailNotifications":true}', ?, ?)`, id, input.email, (0, passwords_1.hashPassword)(input.password), input.displayName, created, input.platformAdmin ? 1 : 0, created, created);
     return id;
 }
-function insertMembership(tenantId, userId, role, createdAt) {
-    (0, index_1.run)("INSERT INTO memberships (id, tenant_id, user_id, role, status, created_at) VALUES (?, ?, ?, ?, 'active', ?)", (0, crypto_1.newId)("mem"), tenantId, userId, role, createdAt);
+async function insertMembership(tenantId, userId, role, createdAt) {
+    await (0, index_1.run)("INSERT INTO memberships (id, tenant_id, user_id, role, status, created_at) VALUES (?, ?, ?, ?, 'active', ?)", (0, crypto_1.newId)("mem"), tenantId, userId, role, createdAt);
 }
-function insertTenant(input) {
+async function insertTenant(input) {
     const id = (0, crypto_1.newId)("ten");
-    (0, index_1.run)(`INSERT INTO tenants (id, name, slug, plan_id, status, trial_ends_at, data_region, settings_json, created_at, updated_at)
+    await (0, index_1.run)(`INSERT INTO tenants (id, name, slug, plan_id, status, trial_ends_at, data_region, settings_json, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, 'eu-west', ?, ?, ?)`, id, input.name, input.slug, input.planId, input.status, isoDaysAgo(-30), JSON.stringify(input.settings), input.createdAt, input.createdAt);
     const periodEnd = new Date(Date.now() + 25 * 24 * 60 * 60 * 1000).toISOString();
-    (0, index_1.run)(`INSERT INTO subscriptions (id, tenant_id, plan_id, status, provider, current_period_start, current_period_end, created_at, updated_at)
+    await (0, index_1.run)(`INSERT INTO subscriptions (id, tenant_id, plan_id, status, provider, current_period_start, current_period_end, created_at, updated_at)
      VALUES (?, ?, ?, ?, 'sandbox', ?, ?, ?, ?)`, (0, crypto_1.newId)("sub"), id, input.planId, input.status === "trialing" ? "trialing" : "active", isoDaysAgo(5), periodEnd, input.createdAt, input.createdAt);
     return id;
 }
@@ -61,13 +62,13 @@ async function insertAsset(input) {
     await (0, storage_1.saveBuffer)(thumbKey, thumb);
     const createdAt = input.createdAt ?? isoDaysAgo(9);
     const checksum = (0, crypto_1.sha256)(buffer);
-    (0, index_1.run)(`INSERT INTO assets (id, tenant_id, brand_id, asset_type, title, sku, collection, season, description, rights_notes,
+    await (0, index_1.run)(`INSERT INTO assets (id, tenant_id, brand_id, asset_type, title, sku, collection, season, description, rights_notes,
        status, current_version, width, height, dhash, ahash, avg_color, created_by, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', 1, ?, ?, ?, ?, ?, ?, ?, ?)`, assetId, input.tenantId, input.brandId, input.assetType, input.title, input.sku ?? null, input.collection ?? null, input.season ?? null, input.description ?? null, input.rightsNotes ?? null, inspected.width, inspected.height, features.dhash, features.ahash, (0, images_1.colourFor)(features), input.uploadedBy, createdAt, createdAt);
-    (0, index_1.run)(`INSERT INTO asset_versions (id, asset_id, tenant_id, version, object_key, thumb_key, original_name, mime,
+    await (0, index_1.run)(`INSERT INTO asset_versions (id, asset_id, tenant_id, version, object_key, thumb_key, original_name, mime,
        size_bytes, checksum_sha256, uploaded_by, created_at)
      VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`, (0, crypto_1.newId)("ver"), assetId, input.tenantId, objectKey, thumbKey, `${input.title.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}.jpg`, inspected.mime, buffer.length, checksum, input.uploadedBy, createdAt);
-    (0, audit_1.recordAudit)({
+    await (0, audit_1.recordAudit)({
         tenantId: input.tenantId,
         actor: { id: input.uploadedBy, email: "owner@asterrow.test" },
         action: "asset.uploaded",
@@ -98,7 +99,7 @@ async function makeAuthorizationDocument(tenantId, brandId, authorizationId, use
     const buffer = await (0, sharp_1.default)(Buffer.from(svg)).png().toBuffer();
     const key = `tenants/${tenantId}/brands/${brandId}/documents/${docId}.png`;
     await (0, storage_1.saveBuffer)(key, buffer);
-    (0, index_1.run)(`INSERT INTO documents (id, tenant_id, brand_id, authorization_id, title, doc_type, object_key, original_name,
+    await (0, index_1.run)(`INSERT INTO documents (id, tenant_id, brand_id, authorization_id, title, doc_type, object_key, original_name,
        mime, size_bytes, checksum_sha256, created_by, created_at)
      VALUES (?, ?, ?, ?, ?, 'authorization_letter', ?, ?, 'image/png', ?, ?, ?, ?)`, docId, tenantId, brandId, authorizationId, "Demo authority letter (generated)", key, "demo-authority-letter.png", buffer.length, (0, crypto_1.sha256)(buffer), userId, isoDaysAgo(9));
     return docId;
@@ -106,28 +107,27 @@ async function makeAuthorizationDocument(tenantId, brandId, authorizationId, use
 async function main() {
     console.log("Resetting local BrandShield database and demo storage…");
     if (config_1.config.dbPath !== ":memory:") {
-        for (const suffix of ["", "-wal", "-shm"]) {
-            node_fs_1.default.rmSync(`${config_1.config.dbPath}${suffix}`, { force: true });
-        }
+        // Local development database (PGlite) lives in a "pglite" folder next to DB_PATH.
+        node_fs_1.default.rmSync(node_path_1.default.join(node_path_1.default.dirname(config_1.config.dbPath), "pglite"), { recursive: true, force: true });
     }
     node_fs_1.default.rmSync(config_1.config.storageDir, { recursive: true, force: true });
     node_fs_1.default.mkdirSync(config_1.config.storageDir, { recursive: true });
-    (0, index_1.getDb)();
+    await (0, index_1.getDb)();
     /* --------------------------------- users -------------------------------- */
-    const owner = insertUser({ email: "owner@asterrow.test", displayName: "Mara Ellison", password: DEMO_PASSWORD });
-    const manager = insertUser({ email: "manager@asterrow.test", displayName: "Theo Marsh", password: DEMO_PASSWORD });
-    const reviewer = insertUser({ email: "reviewer@asterrow.test", displayName: "Ines Okafor", password: DEMO_PASSWORD });
-    const legal = insertUser({ email: "legal@asterrow.test", displayName: "Priya Raman", password: DEMO_PASSWORD });
-    const viewer = insertUser({ email: "viewer@asterrow.test", displayName: "Sam Whitfield", password: DEMO_PASSWORD });
-    const northOwner = insertUser({ email: "owner@northloom.test", displayName: "Ada North", password: DEMO_PASSWORD });
-    const admin = insertUser({
+    const owner = await insertUser({ email: "owner@asterrow.test", displayName: "Mara Ellison", password: DEMO_PASSWORD });
+    const manager = await insertUser({ email: "manager@asterrow.test", displayName: "Theo Marsh", password: DEMO_PASSWORD });
+    const reviewer = await insertUser({ email: "reviewer@asterrow.test", displayName: "Ines Okafor", password: DEMO_PASSWORD });
+    const legal = await insertUser({ email: "legal@asterrow.test", displayName: "Priya Raman", password: DEMO_PASSWORD });
+    const viewer = await insertUser({ email: "viewer@asterrow.test", displayName: "Sam Whitfield", password: DEMO_PASSWORD });
+    const northOwner = await insertUser({ email: "owner@northloom.test", displayName: "Ada North", password: DEMO_PASSWORD });
+    const admin = await insertUser({
         email: "admin@brandshield.test",
         displayName: "Platform Admin",
         password: ADMIN_PASSWORD,
         platformAdmin: true,
     });
     /* -------------------------------- tenants -------------------------------- */
-    const asterTenant = insertTenant({
+    const asterTenant = await insertTenant({
         name: "Aster & Row",
         slug: "aster-and-row",
         planId: "professional",
@@ -142,12 +142,12 @@ async function main() {
         },
         createdAt: isoDaysAgo(38),
     });
-    insertMembership(asterTenant, owner, "owner", isoDaysAgo(38));
-    insertMembership(asterTenant, manager, "manager", isoDaysAgo(31));
-    insertMembership(asterTenant, reviewer, "reviewer", isoDaysAgo(30));
-    insertMembership(asterTenant, legal, "legal_approver", isoDaysAgo(28));
-    insertMembership(asterTenant, viewer, "viewer", isoDaysAgo(21));
-    const northTenant = insertTenant({
+    await insertMembership(asterTenant, owner, "owner", isoDaysAgo(38));
+    await insertMembership(asterTenant, manager, "manager", isoDaysAgo(31));
+    await insertMembership(asterTenant, reviewer, "reviewer", isoDaysAgo(30));
+    await insertMembership(asterTenant, legal, "legal_approver", isoDaysAgo(28));
+    await insertMembership(asterTenant, viewer, "viewer", isoDaysAgo(21));
+    const northTenant = await insertTenant({
         name: "Northloom Studio",
         slug: "northloom-studio",
         planId: "growth",
@@ -155,10 +155,10 @@ async function main() {
         settings: { notifyHighPriority: true, matchThresholdHigh: 85, matchThresholdMedium: 70 },
         createdAt: isoDaysAgo(24),
     });
-    insertMembership(northTenant, northOwner, "owner", isoDaysAgo(24));
+    await insertMembership(northTenant, northOwner, "owner", isoDaysAgo(24));
     /* --------------------------------- brands -------------------------------- */
     const asterBrand = (0, crypto_1.newId)("brd");
-    (0, index_1.run)(`INSERT INTO brands (id, tenant_id, brand_name, slug, website, legal_entity, country, contact_email, contact_phone,
+    await (0, index_1.run)(`INSERT INTO brands (id, tenant_id, brand_name, slug, website, legal_entity, country, contact_email, contact_phone,
        contact_address, description, created_at, updated_at)
      VALUES (?, ?, 'Aster & Row', 'aster-and-row', 'https://asterandrow.example', 'Aster & Row Apparel Ltd',
        'United Kingdom', 'owner@asterrow.test', '+44 20 7946 0301',
@@ -166,20 +166,20 @@ async function main() {
        'Contemporary womenswear label producing small-run garments, original textile prints and seasonal campaign photography.',
        ?, ?)`, asterBrand, asterTenant, isoDaysAgo(37), isoDaysAgo(37));
     const fieldnoteBrand = (0, crypto_1.newId)("brd");
-    (0, index_1.run)(`INSERT INTO brands (id, tenant_id, brand_name, slug, website, legal_entity, country, contact_email,
+    await (0, index_1.run)(`INSERT INTO brands (id, tenant_id, brand_name, slug, website, legal_entity, country, contact_email,
        contact_address, description, created_at, updated_at)
      VALUES (?, ?, 'Fieldnote', 'fieldnote', 'https://fieldnote.example', 'Fieldnote Studio Ltd', 'United Kingdom',
        'owner@asterrow.test', '4 Kiln Yard, Manchester M4 1AB, United Kingdom',
        'Outdoor-inspired accessories and printed goods; a secondary brand in the Aster & Row workspace.', ?, ?)`, fieldnoteBrand, asterTenant, isoDaysAgo(20), isoDaysAgo(20));
     const northBrand = (0, crypto_1.newId)("brd");
-    (0, index_1.run)(`INSERT INTO brands (id, tenant_id, brand_name, slug, website, legal_entity, country, contact_email, contact_address,
+    await (0, index_1.run)(`INSERT INTO brands (id, tenant_id, brand_name, slug, website, legal_entity, country, contact_email, contact_address,
        description, created_at, updated_at)
      VALUES (?, ?, 'Northloom', 'northloom', 'https://northloom.example', 'Northloom Studio Ltd', 'Ireland',
        'owner@northloom.test', '12 Mill Lane, Galway, Ireland',
        'Handwoven knitwear and limited-run scarf collections.', ?, ?)`, northBrand, northTenant, isoDaysAgo(23), isoDaysAgo(23));
     /* ----------------------- claimant authorisation --------------------------- */
     const authorizationId = (0, crypto_1.newId)("aut");
-    (0, index_1.run)(`INSERT INTO claimant_authorizations (id, tenant_id, brand_id, user_id, authority_type, registration_reference,
+    await (0, index_1.run)(`INSERT INTO claimant_authorizations (id, tenant_id, brand_id, user_id, authority_type, registration_reference,
        valid_from, valid_until, approval_status, notes, created_by, created_at, updated_at)
      VALUES (?, ?, ?, ?, 'copyright_owner', 'UK-CR-DEMO-2026-091', '2026-01-01', '2027-12-31', 'approved', ?, ?, ?, ?)`, authorizationId, asterTenant, asterBrand, owner, "Demo authority record. Owner confirmed as copyright owner / authorised representative for Aster & Row works.", owner, isoDaysAgo(9), isoDaysAgo(8));
     await makeAuthorizationDocument(asterTenant, asterBrand, authorizationId, owner);
@@ -282,20 +282,20 @@ async function main() {
         provider: "mock",
         actor: { id: owner, email: "owner@asterrow.test" },
     });
-    (0, index_1.run)("UPDATE scans SET created_at = ?, started_at = ?, finished_at = ?, scheduled_at = NULL WHERE id = ?", isoDaysAgo(2, 9), isoDaysAgo(2, 9), isoDaysAgo(2, 9), recentScan.scanId);
-    (0, index_1.run)("UPDATE scan_results SET discovered_at = ? WHERE scan_id = ?", isoDaysAgo(2, 9), recentScan.scanId);
-    (0, index_1.run)("UPDATE matches SET created_at = ? WHERE scan_result_id IN (SELECT id FROM scan_results WHERE scan_id = ?)", isoDaysAgo(2, 9), recentScan.scanId);
-    const recentMatches = getRecentMatches(recentScan.scanId, asterTenant);
+    await (0, index_1.run)("UPDATE scans SET created_at = ?, started_at = ?, finished_at = ?, scheduled_at = NULL WHERE id = ?", isoDaysAgo(2, 9), isoDaysAgo(2, 9), isoDaysAgo(2, 9), recentScan.scanId);
+    await (0, index_1.run)("UPDATE scan_results SET discovered_at = ? WHERE scan_id = ?", isoDaysAgo(2, 9), recentScan.scanId);
+    await (0, index_1.run)("UPDATE matches SET created_at = ? WHERE scan_result_id IN (SELECT id FROM scan_results WHERE scan_id = ?)", isoDaysAgo(2, 9), recentScan.scanId);
+    const recentMatches = await getRecentMatches(recentScan.scanId, asterTenant);
     const reviewPlan = [
         { status: "confirmed", reason: "Visually matches the original garment photo; no licence found on the listing." },
         { status: "confirmed", reason: "Printed textile design reproduced on an unaffiliated product listing." },
         { status: "false_positive", reason: "Different garment cut and colourway. Similar palette only." },
         { status: "authorized", reason: "Authorised retailer under the SS26 stockist agreement." },
     ];
-    recentMatches.forEach((match, index) => {
+    for (const [index, match] of recentMatches.entries()) {
         const plan = reviewPlan[index];
         if (!plan)
-            return;
+            continue;
         (0, index_1.run)("UPDATE matches SET review_status = ?, reviewed_by = ?, reviewed_at = ?, review_reason = ? WHERE id = ?", plan.status, reviewer, isoDaysAgo(1, 14), plan.reason, match.id);
         (0, audit_1.recordAudit)({
             tenantId: asterTenant,
@@ -305,8 +305,8 @@ async function main() {
             entityId: match.id,
             metadata: { before: "pending", after: plan.status, reason: plan.reason, seed: true },
         });
-    });
-    const confirmed = getRecentMatches(recentScan.scanId, asterTenant).filter((match) => match.review_status === "confirmed");
+    }
+    const confirmed = (await getRecentMatches(recentScan.scanId, asterTenant)).filter((match) => match.review_status === "confirmed");
     if (confirmed.length < 1)
         throw new Error("Seed failed: no confirmed matches produced by the mock scan.");
     /* ------------------------------ northloom data --------------------------- */
@@ -317,14 +317,14 @@ async function main() {
         provider: "mock",
         actor: { id: northOwner, email: "owner@northloom.test" },
     });
-    (0, index_1.run)("UPDATE scans SET created_at = ?, started_at = ?, finished_at = ? WHERE id = ?", isoDaysAgo(3, 11), isoDaysAgo(3, 11), isoDaysAgo(3, 11), northScan.scanId);
-    (0, index_1.run)("UPDATE scan_results SET discovered_at = ? WHERE scan_id = ?", isoDaysAgo(3, 11), northScan.scanId);
-    (0, index_1.run)("UPDATE matches SET created_at = ? WHERE scan_result_id IN (SELECT id FROM scan_results WHERE scan_id = ?)", isoDaysAgo(3, 11), northScan.scanId);
+    await (0, index_1.run)("UPDATE scans SET created_at = ?, started_at = ?, finished_at = ? WHERE id = ?", isoDaysAgo(3, 11), isoDaysAgo(3, 11), isoDaysAgo(3, 11), northScan.scanId);
+    await (0, index_1.run)("UPDATE scan_results SET discovered_at = ? WHERE scan_id = ?", isoDaysAgo(3, 11), northScan.scanId);
+    await (0, index_1.run)("UPDATE matches SET created_at = ? WHERE scan_result_id IN (SELECT id FROM scan_results WHERE scan_id = ?)", isoDaysAgo(3, 11), northScan.scanId);
     /* ------------------------------- invitation ------------------------------ */
     const inviteToken = node_crypto_1.default.randomBytes(18).toString("base64url");
-    (0, index_1.run)(`INSERT INTO invitations (id, tenant_id, email, role, token_hash, invited_by, expires_at, created_at)
+    await (0, index_1.run)(`INSERT INTO invitations (id, tenant_id, email, role, token_hash, invited_by, expires_at, created_at)
      VALUES (?, ?, 'designops@asterrow.test', 'reviewer', ?, ?, ?, ?)`, (0, crypto_1.newId)("inv"), asterTenant, (0, crypto_1.sha256)(inviteToken), owner, new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString(), isoDaysAgo(2));
-    (0, notifications_1.enqueueEmail)({
+    await (0, notifications_1.enqueueEmail)({
         tenantId: asterTenant,
         to: "designops@asterrow.test",
         subject: "Mara Ellison invited you to Aster & Row on BrandShield",
@@ -333,10 +333,10 @@ async function main() {
     });
     const counts = {
         tenants: 2,
-        users: (0, index_1.get)("SELECT COUNT(*) AS count FROM users")?.count ?? 0,
-        assets: (0, index_1.get)("SELECT COUNT(*) AS count FROM assets")?.count ?? 0,
-        scans: (0, index_1.get)("SELECT COUNT(*) AS count FROM scans")?.count ?? 0,
-        matches: (0, index_1.get)("SELECT COUNT(*) AS count FROM matches")?.count ?? 0,
+        users: (await (0, index_1.get)("SELECT COUNT(*) AS count FROM users"))?.count ?? 0,
+        assets: (await (0, index_1.get)("SELECT COUNT(*) AS count FROM assets"))?.count ?? 0,
+        scans: (await (0, index_1.get)("SELECT COUNT(*) AS count FROM scans"))?.count ?? 0,
+        matches: (await (0, index_1.get)("SELECT COUNT(*) AS count FROM matches"))?.count ?? 0,
     };
     console.log("");
     console.log("BrandShield demo data seeded.");
@@ -356,8 +356,8 @@ async function main() {
     console.log(`Pending invitation dev link: ${config_1.config.appOrigin}/invite?token=${inviteToken}`);
     console.log("Mock discovery results are simulated and labelled MOCK. No request was submitted.");
 }
-function getRecentMatches(scanId, tenantId) {
-    return (0, index_1.all)(`SELECT m.id, m.review_status, m.score FROM matches m JOIN scan_results sr ON sr.id = m.scan_result_id
+async function getRecentMatches(scanId, tenantId) {
+    return await (0, index_1.all)(`SELECT m.id, m.review_status, m.score FROM matches m JOIN scan_results sr ON sr.id = m.scan_result_id
      WHERE sr.scan_id = ? AND m.tenant_id = ? ORDER BY m.score DESC`, scanId, tenantId);
 }
 main().catch((error) => {

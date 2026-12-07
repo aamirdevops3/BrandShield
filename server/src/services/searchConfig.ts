@@ -52,8 +52,8 @@ function noneResult(message: string): ResolvedSearchConfig {
   };
 }
 
-function resolveSavedSearchConfig(tenantId: string): ResolvedSearchConfig {
-  const row = get<SearchIntegrationRow>("SELECT * FROM search_integrations WHERE tenant_id = ?", tenantId);
+async function resolveSavedSearchConfig(tenantId: string): Promise<ResolvedSearchConfig> {
+  const row = await get<SearchIntegrationRow>("SELECT * FROM search_integrations WHERE tenant_id = ?", tenantId);
   if (row) {
     if (row.provider === "none") {
       return {
@@ -138,8 +138,8 @@ function resolveSavedSearchConfig(tenantId: string): ResolvedSearchConfig {
  * first and the organization's (or platform's) SerpAPI configuration becomes the last fallback. An organization that
  * explicitly disabled search stays disabled.
  */
-export function resolveSearchConfig(tenantId: string): ResolvedSearchConfig {
-  const saved = resolveSavedSearchConfig(tenantId);
+export async function resolveSearchConfig(tenantId: string): Promise<ResolvedSearchConfig> {
+  const saved = await resolveSavedSearchConfig(tenantId);
   if (saved.source === "tenant" && saved.provider === "none") return saved;
   const chain = withLensChain(saved.runtime);
   if (!chain || chain === saved.runtime) return saved;
@@ -152,23 +152,23 @@ export function resolveSearchConfig(tenantId: string): ResolvedSearchConfig {
   };
 }
 
-export function clearSearchIntegration(tenantId: string): ResolvedSearchConfig {
-  run("DELETE FROM search_integrations WHERE tenant_id = ?", tenantId);
+export async function clearSearchIntegration(tenantId: string): Promise<ResolvedSearchConfig> {
+  await run("DELETE FROM search_integrations WHERE tenant_id = ?", tenantId);
   return resolveSearchConfig(tenantId);
 }
 
-export function saveSearchIntegration(
+export async function saveSearchIntegration(
   tenantId: string,
   userId: string,
   input: { provider: SearchProviderSelection; apiKey?: string; engineId?: string },
-): ResolvedSearchConfig {
+): Promise<ResolvedSearchConfig> {
   const provider = input.provider;
   if (!["none", "bing", "serpapi", "google_cse"].includes(provider)) {
     throw badRequest("Unknown search provider.");
   }
   const timestamp = nowIso();
   if (provider === "none") {
-    run(
+    await run(
       `INSERT INTO search_integrations (tenant_id, provider, api_key_encrypted, engine_id, updated_by, created_at, updated_at)
        VALUES (?, 'none', NULL, NULL, ?, ?, ?)
        ON CONFLICT(tenant_id) DO UPDATE SET
@@ -182,7 +182,7 @@ export function saveSearchIntegration(
     return resolveSearchConfig(tenantId);
   }
 
-  const existing = get<SearchIntegrationRow>("SELECT * FROM search_integrations WHERE tenant_id = ?", tenantId);
+  const existing = await get<SearchIntegrationRow>("SELECT * FROM search_integrations WHERE tenant_id = ?", tenantId);
   const submittedKey = (input.apiKey ?? "").trim();
   let encryptedKey: string | null = null;
   if (submittedKey) {
@@ -198,7 +198,7 @@ export function saveSearchIntegration(
     throw badRequest("Google Programmable Search requires a Search Engine ID (cx).");
   }
 
-  run(
+  await run(
     `INSERT INTO search_integrations (tenant_id, provider, api_key_encrypted, engine_id, updated_by, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(tenant_id) DO UPDATE SET

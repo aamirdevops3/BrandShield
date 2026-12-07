@@ -21,14 +21,14 @@ function dateRange(query: Record<string, unknown>): { from: string; to: string }
   return { from, to };
 }
 
-function buildOverview(tenantId: string, from: string, to: string, brandId?: string) {
+async function buildOverview(tenantId: string, from: string, to: string, brandId?: string) {
   const args: (string | number)[] = brandId ? [tenantId, brandId] : [tenantId];
 
-  const assets = get<{ count: number }>(
+  const assets = (await get<{ count: number }>(
     `SELECT COUNT(*) AS count FROM assets a ${brandId ? "WHERE a.tenant_id = ? AND a.brand_id = ?" : "WHERE a.tenant_id = ?"}`,
     ...args,
-  )?.count ?? 0;
-  const scans = get<{ count: number; real: number }>(
+  ))?.count ?? 0;
+  const scans = await get<{ count: number; real: number }>(
     `SELECT COUNT(*) AS count, SUM(CASE WHEN provider_is_mock = 0 THEN 1 ELSE 0 END) AS real
      FROM scans s WHERE s.tenant_id = ? AND s.created_at BETWEEN ? AND ? ${brandId ? "AND s.brand_id = ?" : ""}`,
     tenantId,
@@ -36,7 +36,7 @@ function buildOverview(tenantId: string, from: string, to: string, brandId?: str
     to,
     ...(brandId ? [brandId] : []),
   );
-  const matches = get<{
+  const matches = await get<{
     total: number;
     high: number;
     confirmed: number;
@@ -49,7 +49,7 @@ function buildOverview(tenantId: string, from: string, to: string, brandId?: str
        SUM(CASE WHEN m.review_status = 'confirmed' THEN 1 ELSE 0 END) AS confirmed,
        SUM(CASE WHEN m.review_status = 'false_positive' THEN 1 ELSE 0 END) AS false_positive,
        SUM(CASE WHEN m.review_status = 'pending' THEN 1 ELSE 0 END) AS pending,
-       AVG(CASE WHEN m.reviewed_at IS NOT NULL THEN (julianday(m.reviewed_at) - julianday(m.created_at)) * 1440 END) AS avg_review_minutes
+       AVG(CASE WHEN m.reviewed_at IS NOT NULL THEN EXTRACT(EPOCH FROM (m.reviewed_at::timestamptz - m.created_at::timestamptz)) / 60 END) AS avg_review_minutes
      FROM matches m JOIN assets a ON a.id = m.asset_id
      WHERE m.tenant_id = ? AND m.created_at BETWEEN ? AND ? ${brandId ? "AND a.brand_id = ?" : ""}`,
     tenantId,
@@ -57,7 +57,7 @@ function buildOverview(tenantId: string, from: string, to: string, brandId?: str
     to,
     ...(brandId ? [brandId] : []),
   );
-  const requests = get<{ total: number; emailed: number; pending: number; failed: number }>(
+  const requests = await get<{ total: number; emailed: number; pending: number; failed: number }>(
     `SELECT COUNT(*) AS total,
        SUM(CASE WHEN status = 'emailed' THEN 1 ELSE 0 END) AS emailed,
        SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
@@ -69,13 +69,13 @@ function buildOverview(tenantId: string, from: string, to: string, brandId?: str
     to,
     ...(brandId ? [brandId] : []),
   );
-  const evidence = get<{ count: number }>(
+  const evidence = await get<{ count: number }>(
     `SELECT COUNT(*) AS count FROM evidence_items e
      JOIN matches m ON m.id = e.match_id JOIN assets a ON a.id = m.asset_id
      WHERE e.tenant_id = ? ${brandId ? "AND a.brand_id = ?" : ""}`,
     ...args,
   );
-  const seriesRaw = all<{ day: string; detections: number; confirmed: number }>(
+  const seriesRaw = await all<{ day: string; detections: number; confirmed: number }>(
     `SELECT substr(m.created_at, 1, 10) AS day,
        COUNT(*) AS detections,
        SUM(CASE WHEN m.review_status = 'confirmed' THEN 1 ELSE 0 END) AS confirmed
@@ -97,12 +97,12 @@ function buildOverview(tenantId: string, from: string, to: string, brandId?: str
     series.push({ day, detections: row?.detections ?? 0, confirmed: row?.confirmed ?? 0 });
     cursor.setUTCDate(cursor.getUTCDate() + 1);
   }
-  const requestsByStatus = all<{ status: string; count: number }>(
+  const requestsByStatus = await all<{ status: string; count: number }>(
     `SELECT status, COUNT(*) AS count FROM takedown_requests
      WHERE tenant_id = ? ${brandId ? "AND brand_id = ?" : ""} GROUP BY status ORDER BY count DESC`,
     ...args,
   );
-  const topDomains = all<{ domain: string; count: number; avg_score: number }>(
+  const topDomains = await all<{ domain: string; count: number; avg_score: number }>(
     `SELECT sr.domain, COUNT(*) AS count, AVG(m.score) AS avg_score
      FROM matches m
      JOIN scan_results sr ON sr.id = m.scan_result_id
@@ -114,12 +114,12 @@ function buildOverview(tenantId: string, from: string, to: string, brandId?: str
     to,
     ...(brandId ? [brandId] : []),
   );
-  const assetCategories = all<{ asset_type: string; count: number }>(
+  const assetCategories = await all<{ asset_type: string; count: number }>(
     `SELECT asset_type, COUNT(*) AS count FROM assets WHERE tenant_id = ? ${brandId ? "AND brand_id = ?" : ""}
      GROUP BY asset_type ORDER BY count DESC`,
     ...args,
   );
-  const scanCoverage = all<{ provider: string; provider_is_mock: number; count: number }>(
+  const scanCoverage = await all<{ provider: string; provider_is_mock: number; count: number }>(
     `SELECT provider, provider_is_mock, COUNT(*) AS count FROM scans
      WHERE tenant_id = ? AND created_at BETWEEN ? AND ? ${brandId ? "AND brand_id = ?" : ""}
      GROUP BY provider, provider_is_mock`,
@@ -128,7 +128,7 @@ function buildOverview(tenantId: string, from: string, to: string, brandId?: str
     to,
     ...(brandId ? [brandId] : []),
   );
-  const reviewFunnel = all<{ review_status: string; count: number }>(
+  const reviewFunnel = await all<{ review_status: string; count: number }>(
     `SELECT m.review_status, COUNT(*) AS count FROM matches m JOIN assets a ON a.id = m.asset_id
      WHERE m.tenant_id = ? AND m.created_at BETWEEN ? AND ? ${brandId ? "AND a.brand_id = ?" : ""}
      GROUP BY m.review_status`,
@@ -175,10 +175,10 @@ function buildOverview(tenantId: string, from: string, to: string, brandId?: str
   };
 }
 
-router.get("/overview", requireAuth, requireTenant, requirePermission("reports.view"), (req, res) => {
+router.get("/overview", requireAuth, requireTenant, requirePermission("reports.view"), async (req, res) => {
   const { from, to } = dateRange(req.query as Record<string, unknown>);
   const brandId = req.query.brandId as string | undefined;
-  res.json(buildOverview(req.tenant!.id, from, to, brandId));
+  res.json(await buildOverview(req.tenant!.id, from, to, brandId));
 });
 
 function csvCell(value: unknown): string {
@@ -190,7 +190,7 @@ function csvCell(value: unknown): string {
   return text;
 }
 
-router.get("/export.csv", requireAuth, requireTenant, requirePermission("reports.export"), (req, res, next) => {
+router.get("/export.csv", requireAuth, requireTenant, requirePermission("reports.export"), async (req, res, next) => {
   try {
     const type = (req.query.type as string | undefined) ?? "requests";
     let filename = "brandshield-report.csv";
@@ -214,7 +214,7 @@ router.get("/export.csv", requireAuth, requireTenant, requirePermission("reports
         "discovered_at",
         "reviewed_at",
       ];
-      rows = all<Record<string, unknown>>(
+      rows = (await all<Record<string, unknown>>(
         `SELECT m.id, m.score, m.priority, m.review_status, m.review_reason, a.title AS asset_title,
                 b.brand_name, sr.found_url, sr.domain, sr.page_title, sr.is_mock, m.model_version,
                 sr.discovered_at, m.reviewed_at
@@ -222,7 +222,7 @@ router.get("/export.csv", requireAuth, requireTenant, requirePermission("reports
          JOIN scan_results sr ON sr.id = m.scan_result_id
          WHERE m.tenant_id = ? ORDER BY m.created_at DESC`,
         req.tenant!.id,
-      ).map((row) =>
+      )).map((row) =>
         header.map((key) => row[key === "brand" ? "brand_name" : key]),
       );
     } else {
@@ -241,7 +241,7 @@ router.get("/export.csv", requireAuth, requireTenant, requirePermission("reports
         "email_error",
         "created_at",
       ];
-      rows = all<Record<string, unknown>>(
+      rows = (await all<Record<string, unknown>>(
         `SELECT t.id, b.brand_name AS brand, a.title AS asset, t.found_url, t.domain, t.score, t.source, t.status,
                 t.recipient_email, t.emailed_at, t.email_error, t.created_at
          FROM takedown_requests t
@@ -249,10 +249,10 @@ router.get("/export.csv", requireAuth, requireTenant, requirePermission("reports
          JOIN brands b ON b.id = t.brand_id
          WHERE t.tenant_id = ? ORDER BY t.created_at DESC`,
         req.tenant!.id,
-      ).map((row) => header.map((key) => row[key]));
+      )).map((row) => header.map((key) => row[key]));
     }
     const csv = [header.map(csvCell).join(","), ...rows.map((row) => row.map(csvCell).join(","))].join("\r\n");
-    recordAudit({
+    await recordAudit({
       tenantId: req.tenant!.id,
       actor: { id: req.user!.id, email: req.user!.email },
       action: "report.export.csv",
@@ -273,7 +273,7 @@ router.get("/export.pdf", requireAuth, requireTenant, requirePermission("reports
   try {
     const { from, to } = dateRange(req.query as Record<string, unknown>);
     const brandId = req.query.brandId as string | undefined;
-    const overview = buildOverview(req.tenant!.id, from, to, brandId);
+    const overview = await buildOverview(req.tenant!.id, from, to, brandId);
     const buffer = await reportPdf({
       title: "Brand protection report",
       subtitle: `${req.tenant!.name} · ${from.slice(0, 10)} to ${to.slice(0, 10)}${brandId ? " · filtered by brand" : ""}`,
@@ -317,7 +317,7 @@ router.get("/export.pdf", requireAuth, requireTenant, requirePermission("reports
     const key = `tenants/${req.tenant!.id}/reports/report-${Date.now()}.pdf`;
     await saveBuffer(key, buffer);
     const token = signDownload(key, req.tenant!.id, req.user!.id, 600, "brandshield-report.pdf");
-    recordAudit({
+    await recordAudit({
       tenantId: req.tenant!.id,
       actor: { id: req.user!.id, email: req.user!.email },
       action: "report.export.pdf",

@@ -20,12 +20,12 @@ const router = Router();
  */
 router.get("/view", async (req, res, next) => {
   try {
-    const session = resolveSession(req.cookies?.[COOKIE_NAME] as string | undefined);
+    const session = await resolveSession(req.cookies?.[COOKIE_NAME] as string | undefined);
     if (!session) throw unauthorized("Sign in to view this file.");
     const key = String(req.query.key ?? "");
     if (!key.startsWith("tenants/")) throw badRequest("Invalid file key.");
     const tenantId = key.split("/")[1];
-    const membership = get(
+    const membership = await get(
       "SELECT id FROM memberships WHERE tenant_id = ? AND user_id = ? AND status = 'active'",
       tenantId,
       session.id,
@@ -62,7 +62,7 @@ router.get("/download", async (req, res, next) => {
     res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Cache-Control", "private, no-store");
-    recordAudit({
+    await recordAudit({
       tenantId: payload.tenantId,
       actor: { id: payload.userId, email: "signed-download" },
       action: "file.download",
@@ -88,7 +88,7 @@ const abuseLimiter = rateLimit({
   skip: () => process.env.NODE_ENV === "test",
 });
 
-publicRouter.post("/abuse-reports", abuseLimiter, (req, res, next) => {
+publicRouter.post("/abuse-reports", abuseLimiter, async (req, res, next) => {
   try {
     const body = parse(
       z.object({
@@ -100,10 +100,10 @@ publicRouter.post("/abuse-reports", abuseLimiter, (req, res, next) => {
       req.body,
     );
     const tenant = body.tenantSlug
-      ? get<{ id: string }>("SELECT id FROM tenants WHERE slug = ?", body.tenantSlug)
+      ? await get<{ id: string }>("SELECT id FROM tenants WHERE slug = ?", body.tenantSlug)
       : undefined;
     const id = newId("abuse");
-    run(
+    await run(
       `INSERT INTO abuse_reports (id, tenant_id, reporter_email, subject, details, status, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, 'open', ?, ?)`,
       id,

@@ -23,8 +23,8 @@ function noneResult(message) {
         message,
     };
 }
-function resolveSavedSearchConfig(tenantId) {
-    const row = (0, db_1.get)("SELECT * FROM search_integrations WHERE tenant_id = ?", tenantId);
+async function resolveSavedSearchConfig(tenantId) {
+    const row = await (0, db_1.get)("SELECT * FROM search_integrations WHERE tenant_id = ?", tenantId);
     if (row) {
         if (row.provider === "none") {
             return {
@@ -103,8 +103,8 @@ function resolveSavedSearchConfig(tenantId) {
  * first and the organization's (or platform's) SerpAPI configuration becomes the last fallback. An organization that
  * explicitly disabled search stays disabled.
  */
-function resolveSearchConfig(tenantId) {
-    const saved = resolveSavedSearchConfig(tenantId);
+async function resolveSearchConfig(tenantId) {
+    const saved = await resolveSavedSearchConfig(tenantId);
     if (saved.source === "tenant" && saved.provider === "none")
         return saved;
     const chain = (0, webDiscovery_1.withLensChain)(saved.runtime);
@@ -118,25 +118,25 @@ function resolveSearchConfig(tenantId) {
         message: `Image search runs ${(0, webDiscovery_1.runtimeLabel)(chain)} in that order. A provider is skipped while its quota is exhausted.`,
     };
 }
-function clearSearchIntegration(tenantId) {
-    (0, db_1.run)("DELETE FROM search_integrations WHERE tenant_id = ?", tenantId);
+async function clearSearchIntegration(tenantId) {
+    await (0, db_1.run)("DELETE FROM search_integrations WHERE tenant_id = ?", tenantId);
     return resolveSearchConfig(tenantId);
 }
-function saveSearchIntegration(tenantId, userId, input) {
+async function saveSearchIntegration(tenantId, userId, input) {
     const provider = input.provider;
     if (!["none", "bing", "serpapi", "google_cse"].includes(provider)) {
         throw (0, errors_1.badRequest)("Unknown search provider.");
     }
     const timestamp = (0, crypto_1.nowIso)();
     if (provider === "none") {
-        (0, db_1.run)(`INSERT INTO search_integrations (tenant_id, provider, api_key_encrypted, engine_id, updated_by, created_at, updated_at)
+        await (0, db_1.run)(`INSERT INTO search_integrations (tenant_id, provider, api_key_encrypted, engine_id, updated_by, created_at, updated_at)
        VALUES (?, 'none', NULL, NULL, ?, ?, ?)
        ON CONFLICT(tenant_id) DO UPDATE SET
          provider = 'none', api_key_encrypted = NULL, engine_id = NULL,
          updated_by = excluded.updated_by, updated_at = excluded.updated_at`, tenantId, userId, timestamp, timestamp);
         return resolveSearchConfig(tenantId);
     }
-    const existing = (0, db_1.get)("SELECT * FROM search_integrations WHERE tenant_id = ?", tenantId);
+    const existing = await (0, db_1.get)("SELECT * FROM search_integrations WHERE tenant_id = ?", tenantId);
     const submittedKey = (input.apiKey ?? "").trim();
     let encryptedKey = null;
     if (submittedKey) {
@@ -152,7 +152,7 @@ function saveSearchIntegration(tenantId, userId, input) {
     if (provider === "google_cse" && !engineId) {
         throw (0, errors_1.badRequest)("Google Programmable Search requires a Search Engine ID (cx).");
     }
-    (0, db_1.run)(`INSERT INTO search_integrations (tenant_id, provider, api_key_encrypted, engine_id, updated_by, created_at, updated_at)
+    await (0, db_1.run)(`INSERT INTO search_integrations (tenant_id, provider, api_key_encrypted, engine_id, updated_by, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(tenant_id) DO UPDATE SET
        provider = excluded.provider,

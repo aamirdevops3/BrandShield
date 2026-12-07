@@ -28,26 +28,26 @@ const tenantSettingsSchema = zod_1.z
     senderEmail: zod_1.z.string().email().max(254).optional(),
 })
     .strict();
-function uniqueSlug(name) {
+async function uniqueSlug(name) {
     const base = (0, crypto_1.slugify)(name) || "workspace";
     let candidate = base;
     let counter = 2;
-    while ((0, db_1.get)("SELECT id FROM tenants WHERE slug = ?", candidate)) {
+    while (await (0, db_1.get)("SELECT id FROM tenants WHERE slug = ?", candidate)) {
         candidate = `${base}-${counter}`;
         counter += 1;
     }
     return candidate;
 }
-router.get("/", auth_1.requireAuth, (req, res) => {
+router.get("/", auth_1.requireAuth, async (req, res) => {
     res.json({
-        memberships: (0, db_1.all)(`SELECT t.id, t.name, t.slug, t.plan_id, t.status, t.trial_ends_at, m.role, m.created_at
+        memberships: await (0, db_1.all)(`SELECT t.id, t.name, t.slug, t.plan_id, t.status, t.trial_ends_at, m.role, m.created_at
        FROM memberships m JOIN tenants t ON t.id = m.tenant_id
        WHERE m.user_id = ? AND m.status = 'active' ORDER BY t.name`, req.user.id),
     });
 });
-router.post("/", auth_1.requireAuth, (req, res, next) => {
+router.post("/", auth_1.requireAuth, async (req, res, next) => {
     try {
-        if (config_1.config.singleCompany && !(0, company_1.canBootstrapCompany)()) {
+        if (config_1.config.singleCompany && !await (0, company_1.canBootstrapCompany)()) {
             throw (0, errors_1.forbidden)("This installation runs a single company workspace. New organizations cannot be created.");
         }
         if (!req.user.emailVerifiedAt) {
@@ -57,18 +57,18 @@ router.post("/", auth_1.requireAuth, (req, res, next) => {
             name: zod_1.z.string().trim().min(2).max(120),
             planId: zod_1.z.enum(["starter", "growth", "professional", "enterprise"]).default("starter"),
         }), req.body);
-        const plan = (0, usage_1.getPlan)(body.planId);
+        const plan = await (0, usage_1.getPlan)(body.planId);
         const timestamp = (0, crypto_1.nowIso)();
         const tenantId = (0, crypto_1.newId)("ten");
         const trialEnds = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
         const periodEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
-        (0, db_1.tx)(() => {
-            (0, db_1.run)(`INSERT INTO tenants (id, name, slug, plan_id, status, trial_ends_at, data_region, settings_json, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'trialing', ?, 'eu-west', ?, ?, ?)`, tenantId, body.name, uniqueSlug(body.name), plan.id, trialEnds, JSON.stringify({ notifyHighPriority: true, notifyWeeklyDigest: true }), timestamp, timestamp);
-            (0, db_1.run)("INSERT INTO memberships (id, tenant_id, user_id, role, status, created_at) VALUES (?, ?, ?, 'owner', 'active', ?)", (0, crypto_1.newId)("mem"), tenantId, req.user.id, timestamp);
-            (0, db_1.run)(`INSERT INTO subscriptions (id, tenant_id, plan_id, status, provider, current_period_start, current_period_end, created_at, updated_at)
+        await (0, db_1.tx)(async () => {
+            await (0, db_1.run)(`INSERT INTO tenants (id, name, slug, plan_id, status, trial_ends_at, data_region, settings_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'trialing', ?, 'eu-west', ?, ?, ?)`, tenantId, body.name, await uniqueSlug(body.name), plan.id, trialEnds, JSON.stringify({ notifyHighPriority: true, notifyWeeklyDigest: true }), timestamp, timestamp);
+            await (0, db_1.run)("INSERT INTO memberships (id, tenant_id, user_id, role, status, created_at) VALUES (?, ?, ?, 'owner', 'active', ?)", (0, crypto_1.newId)("mem"), tenantId, req.user.id, timestamp);
+            await (0, db_1.run)(`INSERT INTO subscriptions (id, tenant_id, plan_id, status, provider, current_period_start, current_period_end, created_at, updated_at)
          VALUES (?, ?, ?, 'trialing', 'sandbox', ?, ?, ?, ?)`, (0, crypto_1.newId)("sub"), tenantId, plan.id, timestamp, periodEnd, timestamp, timestamp);
-            (0, audit_1.recordAudit)({
+            await (0, audit_1.recordAudit)({
                 tenantId,
                 actor: { id: req.user.id, email: req.user.email },
                 action: "tenant.created",
@@ -79,7 +79,7 @@ router.post("/", auth_1.requireAuth, (req, res, next) => {
             });
         });
         res.status(201).json({
-            tenant: (0, db_1.get)("SELECT * FROM tenants WHERE id = ?", tenantId),
+            tenant: await (0, db_1.get)("SELECT * FROM tenants WHERE id = ?", tenantId),
             role: "owner",
         });
     }
@@ -87,12 +87,12 @@ router.post("/", auth_1.requireAuth, (req, res, next) => {
         next(error);
     }
 });
-router.get("/current", auth_1.requireAuth, auth_1.requireTenant, (req, res) => {
+router.get("/current", auth_1.requireAuth, auth_1.requireTenant, async (req, res) => {
     const tenant = req.tenant;
-    const subscription = (0, usage_1.getSubscription)(tenant.id);
-    const limits = (0, usage_1.getLimits)(tenant.id);
-    const plan = (0, usage_1.getPlan)(tenant.planId);
-    const usage = (0, usage_1.usageSnapshot)(tenant.id);
+    const subscription = await (0, usage_1.getSubscription)(tenant.id);
+    const limits = await (0, usage_1.getLimits)(tenant.id);
+    const plan = await (0, usage_1.getPlan)(tenant.planId);
+    const usage = await (0, usage_1.usageSnapshot)(tenant.id);
     res.json({
         tenant: {
             id: tenant.id,
@@ -130,7 +130,7 @@ router.get("/current", auth_1.requireAuth, auth_1.requireTenant, (req, res) => {
         singleCompany: config_1.config.singleCompany,
     });
 });
-router.patch("/current", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("org.manage"), (req, res, next) => {
+router.patch("/current", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("org.manage"), async (req, res, next) => {
     try {
         const body = (0, http_1.parse)(zod_1.z.object({
             name: zod_1.z.string().trim().min(2).max(120).optional(),
@@ -144,8 +144,8 @@ router.patch("/current", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.re
             nextSettings.matchThresholdMedium >= nextSettings.matchThresholdHigh) {
             throw (0, errors_1.badRequest)("The medium-priority threshold must be lower than the high-priority threshold.");
         }
-        (0, db_1.run)("UPDATE tenants SET name = COALESCE(?, name), settings_json = ?, updated_at = ? WHERE id = ?", body.name ?? null, JSON.stringify(nextSettings), (0, crypto_1.nowIso)(), tenant.id);
-        (0, audit_1.recordAudit)({
+        await (0, db_1.run)("UPDATE tenants SET name = COALESCE(?, name), settings_json = ?, updated_at = ? WHERE id = ?", body.name ?? null, JSON.stringify(nextSettings), (0, crypto_1.nowIso)(), tenant.id);
+        await (0, audit_1.recordAudit)({
             tenantId: tenant.id,
             actor: { id: req.user.id, email: req.user.email },
             action: "tenant.settings.updated",
@@ -160,17 +160,17 @@ router.patch("/current", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.re
         next(error);
     }
 });
-router.get("/audit", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("audit.view"), (req, res) => {
+router.get("/audit", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("audit.view"), async (req, res) => {
     const limit = Math.min(200, Math.max(1, Number(req.query.limit ?? 100)));
     const offset = Math.max(0, Number(req.query.offset ?? 0));
-    const logs = (0, db_1.all)(`SELECT id, actor_id, actor_email, action, entity_type, entity_id, metadata_json, ip, created_at
-     FROM audit_logs WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?`, req.tenant.id, limit, offset).map((row) => ({ ...row, metadata: JSON.parse(row.metadata_json) }));
-    const total = (0, db_1.get)("SELECT COUNT(*) AS count FROM audit_logs WHERE tenant_id = ?", req.tenant.id)?.count ?? 0;
+    const logs = (await (0, db_1.all)(`SELECT id, actor_id, actor_email, action, entity_type, entity_id, metadata_json, ip, created_at
+     FROM audit_logs WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?`, req.tenant.id, limit, offset)).map((row) => ({ ...row, metadata: JSON.parse(row.metadata_json) }));
+    const total = (await (0, db_1.get)("SELECT COUNT(*) AS count FROM audit_logs WHERE tenant_id = ?", req.tenant.id))?.count ?? 0;
     res.json({ logs, total, limit, offset });
 });
 /* ---------------------------- search integration --------------------------- */
-function searchIntegrationResponse(tenantId) {
-    const resolved = (0, searchConfig_1.resolveSearchConfig)(tenantId);
+async function searchIntegrationResponse(tenantId) {
+    const resolved = await (0, searchConfig_1.resolveSearchConfig)(tenantId);
     const platform = (0, webDiscovery_1.liveDiscoveryStatus)();
     return {
         provider: resolved.provider,
@@ -195,18 +195,18 @@ function searchIntegrationResponse(tenantId) {
         ],
     };
 }
-router.get("/current/search-integration", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("org.manage"), (req, res) => {
-    res.json({ integration: searchIntegrationResponse(req.tenant.id) });
+router.get("/current/search-integration", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("org.manage"), async (req, res) => {
+    res.json({ integration: await searchIntegrationResponse(req.tenant.id) });
 });
-router.put("/current/search-integration", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("org.manage"), (req, res, next) => {
+router.put("/current/search-integration", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("org.manage"), async (req, res, next) => {
     try {
         const body = (0, http_1.parse)(zod_1.z.object({
             provider: zod_1.z.enum(["none", "serpapi", "bing", "google_cse"]),
             apiKey: zod_1.z.string().trim().max(500).optional(),
             engineId: zod_1.z.string().trim().max(200).optional(),
         }), req.body);
-        const updated = (0, searchConfig_1.saveSearchIntegration)(req.tenant.id, req.user.id, body);
-        (0, audit_1.recordAudit)({
+        const updated = await (0, searchConfig_1.saveSearchIntegration)(req.tenant.id, req.user.id, body);
+        await (0, audit_1.recordAudit)({
             tenantId: req.tenant.id,
             actor: { id: req.user.id, email: req.user.email },
             action: "search.integration.updated",
@@ -215,16 +215,16 @@ router.put("/current/search-integration", auth_1.requireAuth, auth_1.requireTena
             metadata: { provider: body.provider, apiKeyProvided: Boolean(body.apiKey), engineIdProvided: Boolean(body.engineId) },
             ip: (0, http_1.clientIp)(req),
         });
-        res.json({ integration: searchIntegrationResponse(req.tenant.id), available: updated.available });
+        res.json({ integration: await searchIntegrationResponse(req.tenant.id), available: updated.available });
     }
     catch (error) {
         next(error);
     }
 });
-router.delete("/current/search-integration", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("org.manage"), (req, res, next) => {
+router.delete("/current/search-integration", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("org.manage"), async (req, res, next) => {
     try {
-        (0, searchConfig_1.clearSearchIntegration)(req.tenant.id);
-        (0, audit_1.recordAudit)({
+        await (0, searchConfig_1.clearSearchIntegration)(req.tenant.id);
+        await (0, audit_1.recordAudit)({
             tenantId: req.tenant.id,
             actor: { id: req.user.id, email: req.user.email },
             action: "search.integration.removed",
@@ -232,7 +232,7 @@ router.delete("/current/search-integration", auth_1.requireAuth, auth_1.requireT
             entityId: req.tenant.id,
             ip: (0, http_1.clientIp)(req),
         });
-        res.json({ integration: searchIntegrationResponse(req.tenant.id) });
+        res.json({ integration: await searchIntegrationResponse(req.tenant.id) });
     }
     catch (error) {
         next(error);
@@ -241,13 +241,13 @@ router.delete("/current/search-integration", auth_1.requireAuth, auth_1.requireT
 router.post("/current/search-integration/test", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("org.manage"), async (req, res, next) => {
     try {
         const body = (0, http_1.parse)(zod_1.z.object({ query: zod_1.z.string().trim().min(2).max(200).optional() }), req.body ?? {});
-        const resolved = (0, searchConfig_1.resolveSearchConfig)(req.tenant.id);
+        const resolved = await (0, searchConfig_1.resolveSearchConfig)(req.tenant.id);
         if (!resolved.runtime) {
             throw (0, errors_1.badRequest)(resolved.message || "Search API is not configured.");
         }
         const query = body.query || `"${req.tenant.name}" product`;
         const result = await (0, webDiscovery_1.testSearchProvider)(resolved.runtime, query);
-        (0, audit_1.recordAudit)({
+        await (0, audit_1.recordAudit)({
             tenantId: req.tenant.id,
             actor: { id: req.user.id, email: req.user.email },
             action: "search.integration.tested",
@@ -263,13 +263,13 @@ router.post("/current/search-integration/test", auth_1.requireAuth, auth_1.requi
     }
 });
 /* ---------------------------------- members -------------------------------- */
-router.get("/members", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("members.view"), (req, res) => {
-    const members = (0, db_1.all)(`SELECT m.id, m.user_id, m.role, m.status, m.created_at, u.email, u.display_name, u.email_verified_at,
+router.get("/members", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("members.view"), async (req, res) => {
+    const members = await (0, db_1.all)(`SELECT m.id, m.user_id, m.role, m.status, m.created_at, u.email, u.display_name, u.email_verified_at,
             u.mfa_enabled, u.status AS user_status
      FROM memberships m JOIN users u ON u.id = m.user_id
      WHERE m.tenant_id = ? ORDER BY CASE m.role
        WHEN 'owner' THEN 1 WHEN 'manager' THEN 2 WHEN 'legal_approver' THEN 3 WHEN 'reviewer' THEN 4 ELSE 5 END, u.display_name`, req.tenant.id);
-    const invitations = (0, db_1.all)(`SELECT id, email, role, expires_at, accepted_at, created_at
+    const invitations = await (0, db_1.all)(`SELECT id, email, role, expires_at, accepted_at, created_at
      FROM invitations WHERE tenant_id = ? AND accepted_at IS NULL ORDER BY created_at DESC`, req.tenant.id);
     res.json({ members, invitations, canManage: (0, permissions_1.can)(req.tenant.role, "members.manage") });
 });
@@ -277,20 +277,20 @@ const inviteSchema = zod_1.z.object({
     email: zod_1.z.string().trim().toLowerCase().email().max(254),
     role: zod_1.z.enum(permissions_1.ASSIGNABLE_ROLES),
 });
-function createInvitation(tenantId, email, role, invitedBy) {
-    (0, usage_1.assertCanAddSeat)(tenantId);
+async function createInvitation(tenantId, email, role, invitedBy) {
+    await (0, usage_1.assertCanAddSeat)(tenantId);
     if (role === "legal_approver")
-        (0, usage_1.assertCanAddApprover)(tenantId);
+        await (0, usage_1.assertCanAddApprover)(tenantId);
     if (role === "owner" && !config_1.config.singleCompany) {
         throw (0, errors_1.badRequest)("Invite owners through the ownership transfer process, not a standard invitation.");
     }
-    const existingMember = (0, db_1.get)(`SELECT m.id FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.tenant_id = ? AND u.email = ?`, tenantId, email);
+    const existingMember = await (0, db_1.get)(`SELECT m.id FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.tenant_id = ? AND lower(u.email) = lower(?)`, tenantId, email);
     if (existingMember)
         throw (0, errors_1.conflict)("That person is already a member of this organization.");
-    (0, db_1.run)("UPDATE invitations SET accepted_at = ? WHERE tenant_id = ? AND email = ? AND accepted_at IS NULL", (0, crypto_1.nowIso)(), tenantId, email);
+    await (0, db_1.run)("UPDATE invitations SET accepted_at = ? WHERE tenant_id = ? AND lower(email) = lower(?) AND accepted_at IS NULL", (0, crypto_1.nowIso)(), tenantId, email);
     const token = (0, crypto_1.randomToken)(24);
     const invitationId = (0, crypto_1.newId)("inv");
-    (0, db_1.run)(`INSERT INTO invitations (id, tenant_id, email, role, token_hash, invited_by, expires_at, created_at)
+    await (0, db_1.run)(`INSERT INTO invitations (id, tenant_id, email, role, token_hash, invited_by, expires_at, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, invitationId, tenantId, email, role, (0, crypto_1.sha256)(token), invitedBy, new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(), (0, crypto_1.nowIso)());
     return { token, id: invitationId };
 }
@@ -302,20 +302,20 @@ function invitationEmail(tenantName, inviter, role, token) {
         body: `${inviter} invited you to join ${tenantName} as ${permissions_1.ROLE_LABELS[role]}.\n\nAccept the invitation:\n${url}\n\nThis invitation expires in 7 days. If you were not expecting it, you can ignore this email.`,
     };
 }
-router.post("/invitations", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("members.manage"), (req, res, next) => {
+router.post("/invitations", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("members.manage"), async (req, res, next) => {
     try {
         const body = (0, http_1.parse)(inviteSchema, req.body);
         const storedRole = (0, permissions_1.toStoredRole)(body.role);
-        const { token, id } = createInvitation(req.tenant.id, body.email, storedRole, req.user.id);
+        const { token, id } = await createInvitation(req.tenant.id, body.email, storedRole, req.user.id);
         const mail = invitationEmail(req.tenant.name, req.user.displayName, storedRole, token);
-        (0, notifications_1.enqueueEmail)({
+        await (0, notifications_1.enqueueEmail)({
             tenantId: req.tenant.id,
             to: body.email,
             subject: mail.subject,
             body: mail.body,
             template: "member_invitation",
         });
-        (0, audit_1.recordAudit)({
+        await (0, audit_1.recordAudit)({
             tenantId: req.tenant.id,
             actor: { id: req.user.id, email: req.user.email },
             action: "member.invited",
@@ -330,13 +330,13 @@ router.post("/invitations", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1
         next(error);
     }
 });
-router.delete("/invitations/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("members.manage"), (req, res, next) => {
+router.delete("/invitations/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("members.manage"), async (req, res, next) => {
     try {
-        const invite = (0, db_1.get)("SELECT id, email FROM invitations WHERE id = ? AND tenant_id = ? AND accepted_at IS NULL", req.params.id, req.tenant.id);
+        const invite = await (0, db_1.get)("SELECT id, email FROM invitations WHERE id = ? AND tenant_id = ? AND accepted_at IS NULL", req.params.id, req.tenant.id);
         if (!invite)
             throw (0, errors_1.notFound)("Invitation not found.");
-        (0, db_1.run)("UPDATE invitations SET accepted_at = ? WHERE id = ?", (0, crypto_1.nowIso)(), invite.id);
-        (0, audit_1.recordAudit)({
+        await (0, db_1.run)("UPDATE invitations SET accepted_at = ? WHERE id = ?", (0, crypto_1.nowIso)(), invite.id);
+        await (0, audit_1.recordAudit)({
             tenantId: req.tenant.id,
             actor: { id: req.user.id, email: req.user.email },
             action: "invitation.revoked",
@@ -351,14 +351,14 @@ router.delete("/invitations/:id", auth_1.requireAuth, auth_1.requireTenant, (0, 
         next(error);
     }
 });
-router.patch("/members/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("members.manage"), (req, res, next) => {
+router.patch("/members/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("members.manage"), async (req, res, next) => {
     try {
         const body = (0, http_1.parse)(zod_1.z.object({
             role: zod_1.z.enum(permissions_1.ASSIGNABLE_ROLES).optional(),
             status: zod_1.z.enum(["active", "suspended"]).optional(),
         }), req.body);
         const newRole = body.role ? (0, permissions_1.toStoredRole)(body.role) : undefined;
-        const membership = (0, db_1.get)(`SELECT m.id, m.user_id, m.role, m.status, u.email FROM memberships m JOIN users u ON u.id = m.user_id
+        const membership = await (0, db_1.get)(`SELECT m.id, m.user_id, m.role, m.status, u.email FROM memberships m JOIN users u ON u.id = m.user_id
        WHERE m.id = ? AND m.tenant_id = ?`, req.params.id, req.tenant.id);
         if (!membership)
             throw (0, errors_1.notFound)("Member not found.");
@@ -368,15 +368,15 @@ router.patch("/members/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_
                 : "Transfer ownership to another member before changing your own owner role.");
         }
         if (membership.role === "owner" && ((newRole !== undefined && newRole !== "owner") || body.status === "suspended")) {
-            const owners = (0, db_1.get)("SELECT COUNT(*) AS count FROM memberships WHERE tenant_id = ? AND role = 'owner' AND status = 'active'", req.tenant.id)?.count ?? 0;
+            const owners = (await (0, db_1.get)("SELECT COUNT(*) AS count FROM memberships WHERE tenant_id = ? AND role = 'owner' AND status = 'active'", req.tenant.id))?.count ?? 0;
             if (owners <= 1)
                 throw (0, errors_1.badRequest)("An organization must keep at least one active owner.");
         }
         if (newRole === "legal_approver" && membership.role !== "legal_approver") {
-            (0, usage_1.assertCanAddApprover)(req.tenant.id);
+            await (0, usage_1.assertCanAddApprover)(req.tenant.id);
         }
-        (0, db_1.run)("UPDATE memberships SET role = COALESCE(?, role), status = COALESCE(?, status) WHERE id = ?", newRole ?? null, body.status ?? null, membership.id);
-        (0, audit_1.recordAudit)({
+        await (0, db_1.run)("UPDATE memberships SET role = COALESCE(?, role), status = COALESCE(?, status) WHERE id = ?", newRole ?? null, body.status ?? null, membership.id);
+        await (0, audit_1.recordAudit)({
             tenantId: req.tenant.id,
             actor: { id: req.user.id, email: req.user.email },
             action: "member.updated",
@@ -391,21 +391,21 @@ router.patch("/members/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_
         next(error);
     }
 });
-router.delete("/members/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("members.manage"), (req, res, next) => {
+router.delete("/members/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("members.manage"), async (req, res, next) => {
     try {
-        const membership = (0, db_1.get)(`SELECT m.id, m.user_id, m.role, u.email FROM memberships m JOIN users u ON u.id = m.user_id
+        const membership = await (0, db_1.get)(`SELECT m.id, m.user_id, m.role, u.email FROM memberships m JOIN users u ON u.id = m.user_id
        WHERE m.id = ? AND m.tenant_id = ?`, req.params.id, req.tenant.id);
         if (!membership)
             throw (0, errors_1.notFound)("Member not found.");
         if (membership.role === "owner") {
-            const owners = (0, db_1.get)("SELECT COUNT(*) AS count FROM memberships WHERE tenant_id = ? AND role = 'owner' AND status = 'active'", req.tenant.id)?.count ?? 0;
+            const owners = (await (0, db_1.get)("SELECT COUNT(*) AS count FROM memberships WHERE tenant_id = ? AND role = 'owner' AND status = 'active'", req.tenant.id))?.count ?? 0;
             if (owners <= 1)
                 throw (0, errors_1.badRequest)("An organization must keep at least one active owner.");
         }
         if (config_1.config.singleCompany && membership.user_id === req.user.id)
             throw (0, errors_1.badRequest)("You cannot remove yourself.");
-        (0, db_1.run)("DELETE FROM memberships WHERE id = ?", membership.id);
-        (0, audit_1.recordAudit)({
+        await (0, db_1.run)("DELETE FROM memberships WHERE id = ?", membership.id);
+        await (0, audit_1.recordAudit)({
             tenantId: req.tenant.id,
             actor: { id: req.user.id, email: req.user.email },
             action: "member.removed",
@@ -422,8 +422,8 @@ router.delete("/members/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth
 });
 /* ------------------------------- invitations ------------------------------- */
 exports.invitationRouter = (0, express_1.Router)();
-exports.invitationRouter.get("/:token", (req, res) => {
-    const row = (0, db_1.get)(`SELECT i.id, i.email, i.role, i.expires_at, i.accepted_at, t.name AS tenant_name
+exports.invitationRouter.get("/:token", async (req, res) => {
+    const row = await (0, db_1.get)(`SELECT i.id, i.email, i.role, i.expires_at, i.accepted_at, t.name AS tenant_name
      FROM invitations i JOIN tenants t ON t.id = i.tenant_id WHERE i.token_hash = ?`, (0, crypto_1.sha256)(req.params.token));
     if (!row || row.accepted_at || new Date(row.expires_at) < new Date()) {
         res.status(404).json({ error: { code: "not_found", message: "This invitation is invalid or has expired." } });
@@ -441,11 +441,11 @@ exports.invitationRouter.get("/:token", (req, res) => {
         },
     });
 });
-exports.invitationRouter.post("/:token/accept", auth_1.requireAuth, (req, res, next) => {
+exports.invitationRouter.post("/:token/accept", auth_1.requireAuth, async (req, res, next) => {
     try {
         if (!req.user.emailVerifiedAt)
             throw (0, errors_1.forbidden)("Verify your email address before accepting an invitation.");
-        const row = (0, db_1.get)(`SELECT i.id, i.tenant_id, i.email, i.role, i.expires_at, i.accepted_at, t.name AS tenant_name
+        const row = await (0, db_1.get)(`SELECT i.id, i.tenant_id, i.email, i.role, i.expires_at, i.accepted_at, t.name AS tenant_name
        FROM invitations i JOIN tenants t ON t.id = i.tenant_id WHERE i.token_hash = ?`, (0, crypto_1.sha256)(req.params.token));
         if (!row || row.accepted_at || new Date(row.expires_at) < new Date()) {
             throw (0, errors_1.notFound)("This invitation is invalid or has expired.");
@@ -453,19 +453,19 @@ exports.invitationRouter.post("/:token/accept", auth_1.requireAuth, (req, res, n
         if (row.email.toLowerCase() !== req.user.email.toLowerCase()) {
             throw (0, errors_1.forbidden)("This invitation was issued to a different email address.");
         }
-        (0, db_1.tx)(() => {
-            const existing = (0, db_1.get)("SELECT id FROM memberships WHERE tenant_id = ? AND user_id = ?", row.tenant_id, req.user.id);
+        await (0, db_1.tx)(async () => {
+            const existing = await (0, db_1.get)("SELECT id FROM memberships WHERE tenant_id = ? AND user_id = ?", row.tenant_id, req.user.id);
             if (existing) {
-                (0, db_1.run)("UPDATE memberships SET role = ?, status = 'active' WHERE id = ?", row.role, existing.id);
+                await (0, db_1.run)("UPDATE memberships SET role = ?, status = 'active' WHERE id = ?", row.role, existing.id);
             }
             else {
-                (0, usage_1.assertCanAddSeat)(row.tenant_id);
+                await (0, usage_1.assertCanAddSeat)(row.tenant_id);
                 if (row.role === "legal_approver")
-                    (0, usage_1.assertCanAddApprover)(row.tenant_id);
-                (0, db_1.run)("INSERT INTO memberships (id, tenant_id, user_id, role, status, invited_by, created_at) VALUES (?, ?, ?, ?, 'active', ?, ?)", (0, crypto_1.newId)("mem"), row.tenant_id, req.user.id, row.role, null, (0, crypto_1.nowIso)());
+                    await (0, usage_1.assertCanAddApprover)(row.tenant_id);
+                await (0, db_1.run)("INSERT INTO memberships (id, tenant_id, user_id, role, status, invited_by, created_at) VALUES (?, ?, ?, ?, 'active', ?, ?)", (0, crypto_1.newId)("mem"), row.tenant_id, req.user.id, row.role, null, (0, crypto_1.nowIso)());
             }
-            (0, db_1.run)("UPDATE invitations SET accepted_at = ? WHERE id = ?", (0, crypto_1.nowIso)(), row.id);
-            (0, audit_1.recordAudit)({
+            await (0, db_1.run)("UPDATE invitations SET accepted_at = ? WHERE id = ?", (0, crypto_1.nowIso)(), row.id);
+            await (0, audit_1.recordAudit)({
                 tenantId: row.tenant_id,
                 actor: { id: req.user.id, email: req.user.email },
                 action: "invitation.accepted",
@@ -475,7 +475,7 @@ exports.invitationRouter.post("/:token/accept", auth_1.requireAuth, (req, res, n
                 ip: (0, http_1.clientIp)(req),
             });
         });
-        (0, notifications_1.notifyRoles)(row.tenant_id, {
+        await (0, notifications_1.notifyRoles)(row.tenant_id, {
             type: "member.joined",
             title: `${req.user.displayName} joined ${row.tenant_name}`,
             body: `They accepted an invitation as ${permissions_1.ROLE_LABELS[row.role]}.`,
@@ -488,8 +488,8 @@ exports.invitationRouter.post("/:token/accept", auth_1.requireAuth, (req, res, n
     }
 });
 exports.plansRouter = (0, express_1.Router)();
-exports.plansRouter.get("/", (_req, res) => {
-    res.json({ plans: (0, usage_2.listPlans)() });
+exports.plansRouter.get("/", async (_req, res) => {
+    res.json({ plans: await (0, usage_2.listPlans)() });
 });
 exports.default = router;
 //# sourceMappingURL=tenants.js.map

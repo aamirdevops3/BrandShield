@@ -22,15 +22,15 @@ function isoDaysAgo(days: number, hour = 10): string {
   return date.toISOString();
 }
 
-function insertUser(input: {
+async function insertUser(input: {
   email: string;
   displayName: string;
   password: string;
   platformAdmin?: boolean;
-}): string {
+}): Promise<string> {
   const id = newId("usr");
   const created = isoDaysAgo(40);
-  run(
+  await run(
     `INSERT INTO users (id, email, password_hash, display_name, status, email_verified_at, is_platform_admin,
        mfa_enabled, notification_prefs_json, created_at, updated_at)
      VALUES (?, ?, ?, ?, 'active', ?, ?, 0, '{"emailNotifications":true}', ?, ?)`,
@@ -46,8 +46,8 @@ function insertUser(input: {
   return id;
 }
 
-function insertMembership(tenantId: string, userId: string, role: string, createdAt: string): void {
-  run(
+async function insertMembership(tenantId: string, userId: string, role: string, createdAt: string): Promise<void> {
+  await run(
     "INSERT INTO memberships (id, tenant_id, user_id, role, status, created_at) VALUES (?, ?, ?, ?, 'active', ?)",
     newId("mem"),
     tenantId,
@@ -57,16 +57,16 @@ function insertMembership(tenantId: string, userId: string, role: string, create
   );
 }
 
-function insertTenant(input: {
+async function insertTenant(input: {
   name: string;
   slug: string;
   planId: string;
   status: string;
   settings: Record<string, unknown>;
   createdAt: string;
-}): string {
+}): Promise<string> {
   const id = newId("ten");
-  run(
+  await run(
     `INSERT INTO tenants (id, name, slug, plan_id, status, trial_ends_at, data_region, settings_json, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, 'eu-west', ?, ?, ?)`,
     id,
@@ -80,7 +80,7 @@ function insertTenant(input: {
     input.createdAt,
   );
   const periodEnd = new Date(Date.now() + 25 * 24 * 60 * 60 * 1000).toISOString();
-  run(
+  await run(
     `INSERT INTO subscriptions (id, tenant_id, plan_id, status, provider, current_period_start, current_period_end, created_at, updated_at)
      VALUES (?, ?, ?, ?, 'sandbox', ?, ?, ?, ?)`,
     newId("sub"),
@@ -128,7 +128,7 @@ async function insertAsset(input: {
   await saveBuffer(thumbKey, thumb);
   const createdAt = input.createdAt ?? isoDaysAgo(9);
   const checksum = sha256(buffer);
-  run(
+  await run(
     `INSERT INTO assets (id, tenant_id, brand_id, asset_type, title, sku, collection, season, description, rights_notes,
        status, current_version, width, height, dhash, ahash, avg_color, created_by, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -151,7 +151,7 @@ async function insertAsset(input: {
     createdAt,
     createdAt,
   );
-  run(
+  await run(
     `INSERT INTO asset_versions (id, asset_id, tenant_id, version, object_key, thumb_key, original_name, mime,
        size_bytes, checksum_sha256, uploaded_by, created_at)
      VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -167,7 +167,7 @@ async function insertAsset(input: {
     input.uploadedBy,
     createdAt,
   );
-  recordAudit({
+  await recordAudit({
     tenantId: input.tenantId,
     actor: { id: input.uploadedBy, email: "owner@asterrow.test" },
     action: "asset.uploaded",
@@ -199,7 +199,7 @@ async function makeAuthorizationDocument(tenantId: string, brandId: string, auth
   const buffer = await sharp(Buffer.from(svg)).png().toBuffer();
   const key = `tenants/${tenantId}/brands/${brandId}/documents/${docId}.png`;
   await saveBuffer(key, buffer);
-  run(
+  await run(
     `INSERT INTO documents (id, tenant_id, brand_id, authorization_id, title, doc_type, object_key, original_name,
        mime, size_bytes, checksum_sha256, created_by, created_at)
      VALUES (?, ?, ?, ?, ?, 'authorization_letter', ?, ?, 'image/png', ?, ?, ?, ?)`,
@@ -221,22 +221,21 @@ async function makeAuthorizationDocument(tenantId: string, brandId: string, auth
 async function main(): Promise<void> {
   console.log("Resetting local BrandShield database and demo storage…");
   if (config.dbPath !== ":memory:") {
-    for (const suffix of ["", "-wal", "-shm"]) {
-      fs.rmSync(`${config.dbPath}${suffix}`, { force: true });
-    }
+    // Local development database (PGlite) lives in a "pglite" folder next to DB_PATH.
+    fs.rmSync(path.join(path.dirname(config.dbPath), "pglite"), { recursive: true, force: true });
   }
   fs.rmSync(config.storageDir, { recursive: true, force: true });
   fs.mkdirSync(config.storageDir, { recursive: true });
-  getDb();
+  await getDb();
 
   /* --------------------------------- users -------------------------------- */
-  const owner = insertUser({ email: "owner@asterrow.test", displayName: "Mara Ellison", password: DEMO_PASSWORD });
-  const manager = insertUser({ email: "manager@asterrow.test", displayName: "Theo Marsh", password: DEMO_PASSWORD });
-  const reviewer = insertUser({ email: "reviewer@asterrow.test", displayName: "Ines Okafor", password: DEMO_PASSWORD });
-  const legal = insertUser({ email: "legal@asterrow.test", displayName: "Priya Raman", password: DEMO_PASSWORD });
-  const viewer = insertUser({ email: "viewer@asterrow.test", displayName: "Sam Whitfield", password: DEMO_PASSWORD });
-  const northOwner = insertUser({ email: "owner@northloom.test", displayName: "Ada North", password: DEMO_PASSWORD });
-  const admin = insertUser({
+  const owner = await insertUser({ email: "owner@asterrow.test", displayName: "Mara Ellison", password: DEMO_PASSWORD });
+  const manager = await insertUser({ email: "manager@asterrow.test", displayName: "Theo Marsh", password: DEMO_PASSWORD });
+  const reviewer = await insertUser({ email: "reviewer@asterrow.test", displayName: "Ines Okafor", password: DEMO_PASSWORD });
+  const legal = await insertUser({ email: "legal@asterrow.test", displayName: "Priya Raman", password: DEMO_PASSWORD });
+  const viewer = await insertUser({ email: "viewer@asterrow.test", displayName: "Sam Whitfield", password: DEMO_PASSWORD });
+  const northOwner = await insertUser({ email: "owner@northloom.test", displayName: "Ada North", password: DEMO_PASSWORD });
+  const admin = await insertUser({
     email: "admin@brandshield.test",
     displayName: "Platform Admin",
     password: ADMIN_PASSWORD,
@@ -244,7 +243,7 @@ async function main(): Promise<void> {
   });
 
   /* -------------------------------- tenants -------------------------------- */
-  const asterTenant = insertTenant({
+  const asterTenant = await insertTenant({
     name: "Aster & Row",
     slug: "aster-and-row",
     planId: "professional",
@@ -259,13 +258,13 @@ async function main(): Promise<void> {
     },
     createdAt: isoDaysAgo(38),
   });
-  insertMembership(asterTenant, owner, "owner", isoDaysAgo(38));
-  insertMembership(asterTenant, manager, "manager", isoDaysAgo(31));
-  insertMembership(asterTenant, reviewer, "reviewer", isoDaysAgo(30));
-  insertMembership(asterTenant, legal, "legal_approver", isoDaysAgo(28));
-  insertMembership(asterTenant, viewer, "viewer", isoDaysAgo(21));
+  await insertMembership(asterTenant, owner, "owner", isoDaysAgo(38));
+  await insertMembership(asterTenant, manager, "manager", isoDaysAgo(31));
+  await insertMembership(asterTenant, reviewer, "reviewer", isoDaysAgo(30));
+  await insertMembership(asterTenant, legal, "legal_approver", isoDaysAgo(28));
+  await insertMembership(asterTenant, viewer, "viewer", isoDaysAgo(21));
 
-  const northTenant = insertTenant({
+  const northTenant = await insertTenant({
     name: "Northloom Studio",
     slug: "northloom-studio",
     planId: "growth",
@@ -273,11 +272,11 @@ async function main(): Promise<void> {
     settings: { notifyHighPriority: true, matchThresholdHigh: 85, matchThresholdMedium: 70 },
     createdAt: isoDaysAgo(24),
   });
-  insertMembership(northTenant, northOwner, "owner", isoDaysAgo(24));
+  await insertMembership(northTenant, northOwner, "owner", isoDaysAgo(24));
 
   /* --------------------------------- brands -------------------------------- */
   const asterBrand = newId("brd");
-  run(
+  await run(
     `INSERT INTO brands (id, tenant_id, brand_name, slug, website, legal_entity, country, contact_email, contact_phone,
        contact_address, description, created_at, updated_at)
      VALUES (?, ?, 'Aster & Row', 'aster-and-row', 'https://asterandrow.example', 'Aster & Row Apparel Ltd',
@@ -291,7 +290,7 @@ async function main(): Promise<void> {
     isoDaysAgo(37),
   );
   const fieldnoteBrand = newId("brd");
-  run(
+  await run(
     `INSERT INTO brands (id, tenant_id, brand_name, slug, website, legal_entity, country, contact_email,
        contact_address, description, created_at, updated_at)
      VALUES (?, ?, 'Fieldnote', 'fieldnote', 'https://fieldnote.example', 'Fieldnote Studio Ltd', 'United Kingdom',
@@ -303,7 +302,7 @@ async function main(): Promise<void> {
     isoDaysAgo(20),
   );
   const northBrand = newId("brd");
-  run(
+  await run(
     `INSERT INTO brands (id, tenant_id, brand_name, slug, website, legal_entity, country, contact_email, contact_address,
        description, created_at, updated_at)
      VALUES (?, ?, 'Northloom', 'northloom', 'https://northloom.example', 'Northloom Studio Ltd', 'Ireland',
@@ -317,7 +316,7 @@ async function main(): Promise<void> {
 
   /* ----------------------- claimant authorisation --------------------------- */
   const authorizationId = newId("aut");
-  run(
+  await run(
     `INSERT INTO claimant_authorizations (id, tenant_id, brand_id, user_id, authority_type, registration_reference,
        valid_from, valid_until, approval_status, notes, created_by, created_at, updated_at)
      VALUES (?, ?, ?, ?, 'copyright_owner', 'UK-CR-DEMO-2026-091', '2026-01-01', '2027-12-31', 'approved', ?, ?, ?, ?)`,
@@ -433,26 +432,26 @@ async function main(): Promise<void> {
     provider: "mock",
     actor: { id: owner, email: "owner@asterrow.test" },
   });
-  run(
+  await run(
     "UPDATE scans SET created_at = ?, started_at = ?, finished_at = ?, scheduled_at = NULL WHERE id = ?",
     isoDaysAgo(2, 9),
     isoDaysAgo(2, 9),
     isoDaysAgo(2, 9),
     recentScan.scanId,
   );
-  run("UPDATE scan_results SET discovered_at = ? WHERE scan_id = ?", isoDaysAgo(2, 9), recentScan.scanId);
-  run("UPDATE matches SET created_at = ? WHERE scan_result_id IN (SELECT id FROM scan_results WHERE scan_id = ?)", isoDaysAgo(2, 9), recentScan.scanId);
+  await run("UPDATE scan_results SET discovered_at = ? WHERE scan_id = ?", isoDaysAgo(2, 9), recentScan.scanId);
+  await run("UPDATE matches SET created_at = ? WHERE scan_result_id IN (SELECT id FROM scan_results WHERE scan_id = ?)", isoDaysAgo(2, 9), recentScan.scanId);
 
-  const recentMatches = getRecentMatches(recentScan.scanId, asterTenant);
+  const recentMatches = await getRecentMatches(recentScan.scanId, asterTenant);
   const reviewPlan: { status: string; reason: string }[] = [
     { status: "confirmed", reason: "Visually matches the original garment photo; no licence found on the listing." },
     { status: "confirmed", reason: "Printed textile design reproduced on an unaffiliated product listing." },
     { status: "false_positive", reason: "Different garment cut and colourway. Similar palette only." },
     { status: "authorized", reason: "Authorised retailer under the SS26 stockist agreement." },
   ];
-  recentMatches.forEach((match, index) => {
+  for (const [index, match] of recentMatches.entries()) {
     const plan = reviewPlan[index];
-    if (!plan) return;
+    if (!plan) continue;
     run(
       "UPDATE matches SET review_status = ?, reviewed_by = ?, reviewed_at = ?, review_reason = ? WHERE id = ?",
       plan.status,
@@ -469,9 +468,9 @@ async function main(): Promise<void> {
       entityId: match.id,
       metadata: { before: "pending", after: plan.status, reason: plan.reason, seed: true },
     });
-  });
+  }
 
-  const confirmed = getRecentMatches(recentScan.scanId, asterTenant).filter(
+  const confirmed = (await getRecentMatches(recentScan.scanId, asterTenant)).filter(
     (match) => match.review_status === "confirmed",
   );
   if (confirmed.length < 1) throw new Error("Seed failed: no confirmed matches produced by the mock scan.");
@@ -484,13 +483,13 @@ async function main(): Promise<void> {
     provider: "mock",
     actor: { id: northOwner, email: "owner@northloom.test" },
   });
-  run("UPDATE scans SET created_at = ?, started_at = ?, finished_at = ? WHERE id = ?", isoDaysAgo(3, 11), isoDaysAgo(3, 11), isoDaysAgo(3, 11), northScan.scanId);
-  run("UPDATE scan_results SET discovered_at = ? WHERE scan_id = ?", isoDaysAgo(3, 11), northScan.scanId);
-  run("UPDATE matches SET created_at = ? WHERE scan_result_id IN (SELECT id FROM scan_results WHERE scan_id = ?)", isoDaysAgo(3, 11), northScan.scanId);
+  await run("UPDATE scans SET created_at = ?, started_at = ?, finished_at = ? WHERE id = ?", isoDaysAgo(3, 11), isoDaysAgo(3, 11), isoDaysAgo(3, 11), northScan.scanId);
+  await run("UPDATE scan_results SET discovered_at = ? WHERE scan_id = ?", isoDaysAgo(3, 11), northScan.scanId);
+  await run("UPDATE matches SET created_at = ? WHERE scan_result_id IN (SELECT id FROM scan_results WHERE scan_id = ?)", isoDaysAgo(3, 11), northScan.scanId);
 
   /* ------------------------------- invitation ------------------------------ */
   const inviteToken = crypto.randomBytes(18).toString("base64url");
-  run(
+  await run(
     `INSERT INTO invitations (id, tenant_id, email, role, token_hash, invited_by, expires_at, created_at)
      VALUES (?, ?, 'designops@asterrow.test', 'reviewer', ?, ?, ?, ?)`,
     newId("inv"),
@@ -500,7 +499,7 @@ async function main(): Promise<void> {
     new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString(),
     isoDaysAgo(2),
   );
-  enqueueEmail({
+  await enqueueEmail({
     tenantId: asterTenant,
     to: "designops@asterrow.test",
     subject: "Mara Ellison invited you to Aster & Row on BrandShield",
@@ -510,10 +509,10 @@ async function main(): Promise<void> {
 
   const counts = {
     tenants: 2,
-    users: get<{ count: number }>("SELECT COUNT(*) AS count FROM users")?.count ?? 0,
-    assets: get<{ count: number }>("SELECT COUNT(*) AS count FROM assets")?.count ?? 0,
-    scans: get<{ count: number }>("SELECT COUNT(*) AS count FROM scans")?.count ?? 0,
-    matches: get<{ count: number }>("SELECT COUNT(*) AS count FROM matches")?.count ?? 0,
+    users: (await get<{ count: number }>("SELECT COUNT(*) AS count FROM users"))?.count ?? 0,
+    assets: (await get<{ count: number }>("SELECT COUNT(*) AS count FROM assets"))?.count ?? 0,
+    scans: (await get<{ count: number }>("SELECT COUNT(*) AS count FROM scans"))?.count ?? 0,
+    matches: (await get<{ count: number }>("SELECT COUNT(*) AS count FROM matches"))?.count ?? 0,
   };
 
   console.log("");
@@ -535,11 +534,11 @@ async function main(): Promise<void> {
   console.log("Mock discovery results are simulated and labelled MOCK. No request was submitted.");
 }
 
-function getRecentMatches(
+async function getRecentMatches(
   scanId: string,
   tenantId: string,
-): { id: string; review_status: string; score: number }[] {
-  return all<{ id: string; review_status: string; score: number }>(
+): Promise<{ id: string; review_status: string; score: number }[]> {
+  return await all<{ id: string; review_status: string; score: number }>(
     `SELECT m.id, m.review_status, m.score FROM matches m JOIN scan_results sr ON sr.id = m.scan_result_id
      WHERE sr.scan_id = ? AND m.tenant_id = ? ORDER BY m.score DESC`,
     scanId,

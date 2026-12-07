@@ -12,8 +12,8 @@ const safeFetch_1 = require("./safeFetch");
 const images_1 = require("./images");
 const audit_1 = require("./audit");
 const usage_1 = require("./usage");
-function loadMatch(tenantId, matchId) {
-    const row = (0, db_1.get)(`SELECT m.id AS match_id, m.tenant_id AS match_tenant_id, m.review_status, m.score, m.asset_id,
+async function loadMatch(tenantId, matchId) {
+    const row = await (0, db_1.get)(`SELECT m.id AS match_id, m.tenant_id AS match_tenant_id, m.review_status, m.score, m.asset_id,
             a.title AS asset_title, sr.id AS scan_result_id, sr.found_url, sr.domain, sr.page_title,
             sr.image_url, sr.image_object_key, sr.is_mock, sr.scan_id,
             b.id AS brand_id, b.brand_name
@@ -27,10 +27,10 @@ function loadMatch(tenantId, matchId) {
     return row;
 }
 async function captureEvidence(input) {
-    const existing = (0, db_1.get)("SELECT * FROM evidence_items WHERE tenant_id = ? AND match_id = ?", input.tenantId, input.matchId);
+    const existing = await (0, db_1.get)("SELECT * FROM evidence_items WHERE tenant_id = ? AND match_id = ?", input.tenantId, input.matchId);
     if (existing)
         return existing;
-    const match = loadMatch(input.tenantId, input.matchId);
+    const match = await loadMatch(input.tenantId, input.matchId);
     const evidenceId = (0, crypto_1.newId)("evd");
     const baseKey = `tenants/${input.tenantId}/evidence/${input.matchId}/${evidenceId}`;
     const capturedAt = (0, crypto_1.nowIso)();
@@ -48,7 +48,7 @@ async function captureEvidence(input) {
         if (match.image_object_key && (await (0, storage_1.fileExists)(match.image_object_key))) {
             const imageBuffer = await (0, storage_1.readFile)(match.image_object_key);
             attachmentKey = `${baseKey}-attachment.jpg`;
-            (0, usage_1.assertStorage)(input.tenantId, imageBuffer.length);
+            await (0, usage_1.assertStorage)(input.tenantId, imageBuffer.length);
             await (0, storage_1.saveBuffer)(attachmentKey, imageBuffer);
             attachmentChecksum = (0, crypto_1.sha256)(imageBuffer);
             imageDataUri = `data:image/jpeg;base64,${imageBuffer.toString("base64")}`;
@@ -81,7 +81,7 @@ async function captureEvidence(input) {
             "MOCK: simulated snapshot, not a real internet capture. Suitable only for testing the workflow.";
         await (0, storage_1.saveBuffer)(objectKey, Buffer.from(snapshotHtml, "utf8"));
         checksum = (0, crypto_1.sha256)(snapshotHtml);
-        (0, usage_1.assertStorage)(input.tenantId, Buffer.byteLength(snapshotHtml));
+        await (0, usage_1.assertStorage)(input.tenantId, Buffer.byteLength(snapshotHtml));
     }
     else {
         const page = await (0, safeFetch_1.fetchPublic)(match.found_url, {
@@ -90,7 +90,7 @@ async function captureEvidence(input) {
         });
         httpStatus = page.status;
         snapshotHtml = page.buffer.toString("utf8");
-        (0, usage_1.assertStorage)(input.tenantId, page.buffer.length);
+        await (0, usage_1.assertStorage)(input.tenantId, page.buffer.length);
         await (0, storage_1.saveBuffer)(objectKey, page.buffer);
         checksum = (0, crypto_1.sha256)(page.buffer);
         method = "http_fetch";
@@ -112,7 +112,7 @@ async function captureEvidence(input) {
                 const inspected = await (0, images_1.inspectImage)(image.buffer);
                 const extension = inspected.format === "jpeg" ? "jpg" : inspected.format;
                 attachmentKey = `${baseKey}-attachment.${extension}`;
-                (0, usage_1.assertStorage)(input.tenantId, image.buffer.length);
+                await (0, usage_1.assertStorage)(input.tenantId, image.buffer.length);
                 await (0, storage_1.saveBuffer)(attachmentKey, image.buffer);
                 attachmentChecksum = (0, crypto_1.sha256)(image.buffer);
                 metadata.imageContentType = image.contentType;
@@ -124,13 +124,13 @@ async function captureEvidence(input) {
         }
     }
     const evidenceIdFinal = evidenceId;
-    (0, db_1.tx)(() => {
-        (0, db_1.run)(`INSERT INTO evidence_items (id, tenant_id, match_id, type, object_key, attachment_key,
+    await (0, db_1.tx)(async () => {
+        await (0, db_1.run)(`INSERT INTO evidence_items (id, tenant_id, match_id, type, object_key, attachment_key,
          checksum_sha256, attachment_checksum, captured_at, source_url, image_url, http_status,
          capture_method, metadata_json, limitations, created_by, created_at)
        VALUES (?, ?, ?, 'page_snapshot', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, evidenceIdFinal, input.tenantId, input.matchId, objectKey, attachmentKey, checksum, attachmentChecksum, capturedAt, match.found_url, match.image_url, httpStatus, method, JSON.stringify(metadata), limitations, input.actor.id, capturedAt);
     });
-    (0, audit_1.recordAudit)({
+    await (0, audit_1.recordAudit)({
         tenantId: input.tenantId,
         actor: input.actor,
         action: match.is_mock ? "evidence.capture.mock" : "evidence.capture.http",
@@ -139,13 +139,13 @@ async function captureEvidence(input) {
         metadata: { matchId: input.matchId, sourceUrl: match.found_url, sha256: checksum, method },
         ip: input.ip ?? null,
     });
-    return (0, db_1.get)("SELECT * FROM evidence_items WHERE id = ?", evidenceId);
+    return await (0, db_1.get)("SELECT * FROM evidence_items WHERE id = ?", evidenceId);
 }
-function listEvidence(tenantId, matchId) {
-    return (0, db_1.all)("SELECT * FROM evidence_items WHERE tenant_id = ? AND match_id = ? ORDER BY captured_at DESC", tenantId, matchId);
+async function listEvidence(tenantId, matchId) {
+    return await (0, db_1.all)("SELECT * FROM evidence_items WHERE tenant_id = ? AND match_id = ? ORDER BY captured_at DESC", tenantId, matchId);
 }
-function getEvidence(tenantId, id) {
-    const row = (0, db_1.get)("SELECT * FROM evidence_items WHERE tenant_id = ? AND id = ?", tenantId, id);
+async function getEvidence(tenantId, id) {
+    const row = await (0, db_1.get)("SELECT * FROM evidence_items WHERE tenant_id = ? AND id = ?", tenantId, id);
     if (!row)
         throw (0, errors_1.notFound)("Evidence item not found.");
     return row;

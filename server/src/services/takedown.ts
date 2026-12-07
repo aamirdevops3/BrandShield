@@ -66,7 +66,7 @@ export interface CreateTakedownResult {
  * Creates one takedown request per detection and marks the detection confirmed. Nothing is emailed here.
  * "auto" quietly skips detections that cannot be sent; "reviewer" reports why with an error.
  */
-export function createTakedownRequests(input: {
+export async function createTakedownRequests(input: {
   tenantId: string;
   actor: TakedownActor;
   matchIds: string[];
@@ -74,13 +74,13 @@ export function createTakedownRequests(input: {
   reason: string;
   notes?: string | null;
   ip?: string | null;
-}): CreateTakedownResult {
+}): Promise<CreateTakedownResult> {
   const strict = input.source === "reviewer";
   const result: CreateTakedownResult = { requestIds: [], skipped: 0 };
   const timestamp = nowIso();
 
   for (const matchId of [...new Set(input.matchIds)]) {
-    const match = get<MatchRow>(MATCH_SQL, matchId, input.tenantId);
+    const match = await get<MatchRow>(MATCH_SQL, matchId, input.tenantId);
     if (!match) {
       if (strict) throw notFound("Detection not found.");
       result.skipped += 1;
@@ -91,14 +91,14 @@ export function createTakedownRequests(input: {
       result.skipped += 1;
       continue;
     }
-    if (get("SELECT 1 FROM takedown_requests WHERE match_id = ?", match.id)) {
+    if (await get("SELECT 1 FROM takedown_requests WHERE match_id = ?", match.id)) {
       if (strict) throw conflict("A takedown request already exists for this detection.");
       result.skipped += 1;
       continue;
     }
     const requestId = newId("tdr");
-    tx(() => {
-      run(
+    await tx(async () => {
+      await run(
         `INSERT INTO takedown_requests (id, tenant_id, brand_id, match_id, scan_id, found_url, domain, score, source,
            status, recipient_email, created_by, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
@@ -116,7 +116,7 @@ export function createTakedownRequests(input: {
         timestamp,
         timestamp,
       );
-      run(
+      await run(
         "UPDATE matches SET review_status = 'confirmed', reviewed_by = ?, reviewed_at = ?, review_reason = ?, review_notes = ? WHERE id = ?",
         input.actor.id,
         timestamp,
@@ -125,7 +125,7 @@ export function createTakedownRequests(input: {
         match.id,
       );
     });
-    recordAudit({
+    await recordAudit({
       tenantId: input.tenantId,
       actor: input.actor,
       action: "takedown.request.created",
@@ -189,7 +189,7 @@ export async function emailTakedownRequests(
   const ids = [...new Set(requestIds)];
   if (ids.length === 0) return { sent: 0, failed: 0, to };
 
-  const rows = all<EmailRow>(
+  const rows = await all<EmailRow>(
     `SELECT t.id, t.match_id, b.brand_name, a.title AS asset_title, t.found_url, t.domain, t.score, t.source, t.scan_id,
             t.created_at, sr.image_url, sr.image_object_key, sr.is_mock
      FROM takedown_requests t
@@ -204,10 +204,10 @@ export async function emailTakedownRequests(
   );
   if (rows.length === 0) return { sent: 0, failed: 0, to };
 
-  const markFailed = (message: string): EmailOutcome => {
+  const markFailed = async (message: string): Promise<EmailOutcome> => {
     const now = nowIso();
     for (const row of rows) {
-      run(
+      await run(
         "UPDATE takedown_requests SET status = 'email_failed', email_error = ?, recipient_email = ?, updated_at = ? WHERE id = ?",
         message.slice(0, 500),
         to || null,
@@ -215,7 +215,7 @@ export async function emailTakedownRequests(
         row.id,
       );
     }
-    recordAudit({
+    await recordAudit({
       tenantId,
       actor,
       action: "takedown.email.failed",
@@ -283,7 +283,7 @@ export async function emailTakedownRequests(
     });
     const now = nowIso();
     for (const row of rows) {
-      run(
+      await run(
         "UPDATE takedown_requests SET status = 'emailed', emailed_at = ?, email_message_id = ?, email_error = NULL, recipient_email = ?, updated_at = ? WHERE id = ?",
         now,
         sent.messageId,
@@ -292,7 +292,7 @@ export async function emailTakedownRequests(
         row.id,
       );
     }
-    recordAudit({
+    await recordAudit({
       tenantId,
       actor,
       action: "takedown.email.sent",
@@ -312,7 +312,7 @@ export async function captureEvidenceInBackground(
   requestIds: string[],
   actor: TakedownActor,
 ): Promise<void> {
-  const rows = all<{ match_id: string; is_mock: number }>(
+  const rows = await all<{ match_id: string; is_mock: number }>(
     `SELECT t.match_id, sr.is_mock FROM takedown_requests t
      JOIN matches m ON m.id = t.match_id JOIN scan_results sr ON sr.id = m.scan_result_id
      WHERE t.tenant_id = ? AND t.id IN (${requestIds.map(() => "?").join(",")})`,
@@ -336,12 +336,12 @@ export async function captureEvidenceInBackground(
  * Called after a scan completes: turns every new threshold-level detection from that scan into a takedown
  * request (status "pending"). Nothing is emailed here: a person must press Send email on the request.
  */
-export function autoTakedownForScan(input: {
+export async function autoTakedownForScan(input: {
   tenantId: string;
   scanId: string;
   actor: TakedownActor;
-}): { created: number; requestIds: string[] } {
-  const candidates = all<{ id: string; found_url: string }>(
+}): Promise<{ created: number; requestIds: string[] }> {
+  const candidates = await all<{ id: string; found_url: string }>(
     `SELECT m.id, sr.found_url FROM matches m
      JOIN scan_results sr ON sr.id = m.scan_result_id
      WHERE sr.scan_id = ? AND m.tenant_id = ? AND m.score >= ? AND m.review_status = 'pending' AND sr.is_mock = 0
@@ -353,7 +353,7 @@ export function autoTakedownForScan(input: {
   );
   if (candidates.length === 0) return { created: 0, requestIds: [] };
 
-  const created = createTakedownRequests({
+  const created = await createTakedownRequests({
     tenantId: input.tenantId,
     actor: input.actor,
     matchIds: candidates.map((row) => row.id),
@@ -362,7 +362,7 @@ export function autoTakedownForScan(input: {
   });
   if (created.requestIds.length === 0) return { created: 0, requestIds: [] };
 
-  notifyRoles(
+  await notifyRoles(
     input.tenantId,
     {
       type: "takedown.created",
@@ -393,7 +393,7 @@ export async function sendMatchToTakedown(input: {
   notes?: string | null;
   ip?: string | null;
 }): Promise<{ requestId: string }> {
-  const created = createTakedownRequests({ ...input, matchIds: [input.matchId], source: "reviewer" });
+  const created = await createTakedownRequests({ ...input, matchIds: [input.matchId], source: "reviewer" });
   const requestId = created.requestIds[0];
   void captureEvidenceInBackground(input.tenantId, [requestId], input.actor).catch(() => undefined);
   void submitTakedownForms(input.tenantId, [requestId], input.actor).catch((error) => {
@@ -403,24 +403,24 @@ export async function sendMatchToTakedown(input: {
 }
 
 /** Records the "do not send to takedown" decision. */
-export function declineTakedown(input: {
+export async function declineTakedown(input: {
   tenantId: string;
   actor: TakedownActor;
   matchId: string;
   reason: string;
   notes?: string | null;
   ip?: string | null;
-}): void {
-  const match = get<{ id: string; review_status: string; score: number }>(
+}): Promise<void> {
+  const match = await get<{ id: string; review_status: string; score: number }>(
     "SELECT id, review_status, score FROM matches WHERE id = ? AND tenant_id = ?",
     input.matchId,
     input.tenantId,
   );
   if (!match) throw notFound("Detection not found.");
-  if (get("SELECT 1 FROM takedown_requests WHERE match_id = ?", match.id)) {
+  if (await get("SELECT 1 FROM takedown_requests WHERE match_id = ?", match.id)) {
     throw conflict("A takedown request was already created for this detection.");
   }
-  run(
+  await run(
     "UPDATE matches SET review_status = 'false_positive', reviewed_by = ?, reviewed_at = ?, review_reason = ?, review_notes = ? WHERE id = ?",
     input.actor.id,
     nowIso(),
@@ -428,7 +428,7 @@ export function declineTakedown(input: {
     input.notes ?? null,
     match.id,
   );
-  recordAudit({
+  await recordAudit({
     tenantId: input.tenantId,
     actor: input.actor,
     action: "match.takedown_declined",

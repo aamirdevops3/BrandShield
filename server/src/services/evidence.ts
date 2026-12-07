@@ -26,8 +26,8 @@ interface MatchEvidenceRow {
   brand_name: string;
 }
 
-function loadMatch(tenantId: string, matchId: string): MatchEvidenceRow {
-  const row = get<MatchEvidenceRow>(
+async function loadMatch(tenantId: string, matchId: string): Promise<MatchEvidenceRow> {
+  const row = await get<MatchEvidenceRow>(
     `SELECT m.id AS match_id, m.tenant_id AS match_tenant_id, m.review_status, m.score, m.asset_id,
             a.title AS asset_title, sr.id AS scan_result_id, sr.found_url, sr.domain, sr.page_title,
             sr.image_url, sr.image_object_key, sr.is_mock, sr.scan_id,
@@ -70,14 +70,14 @@ export async function captureEvidence(input: {
   actor: AuditActor;
   ip?: string | null;
 }): Promise<EvidenceRow> {
-  const existing = get<EvidenceRow>(
+  const existing = await get<EvidenceRow>(
     "SELECT * FROM evidence_items WHERE tenant_id = ? AND match_id = ?",
     input.tenantId,
     input.matchId,
   );
   if (existing) return existing;
 
-  const match = loadMatch(input.tenantId, input.matchId);
+  const match = await loadMatch(input.tenantId, input.matchId);
 
   const evidenceId = newId("evd");
   const baseKey = `tenants/${input.tenantId}/evidence/${input.matchId}/${evidenceId}`;
@@ -97,7 +97,7 @@ export async function captureEvidence(input: {
     if (match.image_object_key && (await fileExists(match.image_object_key))) {
       const imageBuffer = await readFile(match.image_object_key);
       attachmentKey = `${baseKey}-attachment.jpg`;
-      assertStorage(input.tenantId, imageBuffer.length);
+      await assertStorage(input.tenantId, imageBuffer.length);
       await saveBuffer(attachmentKey, imageBuffer);
       attachmentChecksum = sha256(imageBuffer);
       imageDataUri = `data:image/jpeg;base64,${imageBuffer.toString("base64")}`;
@@ -130,7 +130,7 @@ export async function captureEvidence(input: {
       "MOCK: simulated snapshot, not a real internet capture. Suitable only for testing the workflow.";
     await saveBuffer(objectKey, Buffer.from(snapshotHtml, "utf8"));
     checksum = sha256(snapshotHtml);
-    assertStorage(input.tenantId, Buffer.byteLength(snapshotHtml));
+    await assertStorage(input.tenantId, Buffer.byteLength(snapshotHtml));
   } else {
     const page = await fetchPublic(match.found_url, {
       maxBytes: 3 * 1024 * 1024,
@@ -138,7 +138,7 @@ export async function captureEvidence(input: {
     });
     httpStatus = page.status;
     snapshotHtml = page.buffer.toString("utf8");
-    assertStorage(input.tenantId, page.buffer.length);
+    await assertStorage(input.tenantId, page.buffer.length);
     await saveBuffer(objectKey, page.buffer);
     checksum = sha256(page.buffer);
     method = "http_fetch";
@@ -161,7 +161,7 @@ export async function captureEvidence(input: {
         const inspected = await inspectImage(image.buffer);
         const extension = inspected.format === "jpeg" ? "jpg" : inspected.format;
         attachmentKey = `${baseKey}-attachment.${extension}`;
-        assertStorage(input.tenantId, image.buffer.length);
+        await assertStorage(input.tenantId, image.buffer.length);
         await saveBuffer(attachmentKey, image.buffer);
         attachmentChecksum = sha256(image.buffer);
         metadata.imageContentType = image.contentType;
@@ -173,8 +173,8 @@ export async function captureEvidence(input: {
   }
 
   const evidenceIdFinal = evidenceId;
-  tx(() => {
-    run(
+  await tx(async () => {
+    await run(
       `INSERT INTO evidence_items (id, tenant_id, match_id, type, object_key, attachment_key,
          checksum_sha256, attachment_checksum, captured_at, source_url, image_url, http_status,
          capture_method, metadata_json, limitations, created_by, created_at)
@@ -198,7 +198,7 @@ export async function captureEvidence(input: {
     );
   });
 
-  recordAudit({
+  await recordAudit({
     tenantId: input.tenantId,
     actor: input.actor,
     action: match.is_mock ? "evidence.capture.mock" : "evidence.capture.http",
@@ -208,19 +208,19 @@ export async function captureEvidence(input: {
     ip: input.ip ?? null,
   });
 
-  return get<EvidenceRow>("SELECT * FROM evidence_items WHERE id = ?", evidenceId) as EvidenceRow;
+  return await get<EvidenceRow>("SELECT * FROM evidence_items WHERE id = ?", evidenceId) as EvidenceRow;
 }
 
-export function listEvidence(tenantId: string, matchId: string): EvidenceRow[] {
-  return all<EvidenceRow>(
+export async function listEvidence(tenantId: string, matchId: string): Promise<EvidenceRow[]> {
+  return await all<EvidenceRow>(
     "SELECT * FROM evidence_items WHERE tenant_id = ? AND match_id = ? ORDER BY captured_at DESC",
     tenantId,
     matchId,
   );
 }
 
-export function getEvidence(tenantId: string, id: string): EvidenceRow {
-  const row = get<EvidenceRow>("SELECT * FROM evidence_items WHERE tenant_id = ? AND id = ?", tenantId, id);
+export async function getEvidence(tenantId: string, id: string): Promise<EvidenceRow> {
+  const row = await get<EvidenceRow>("SELECT * FROM evidence_items WHERE tenant_id = ? AND id = ?", tenantId, id);
   if (!row) throw notFound("Evidence item not found.");
   return row;
 }

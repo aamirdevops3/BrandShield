@@ -127,12 +127,12 @@ export function keyBelongsToTenant(key: string, tenantId: string): boolean {
   return key.startsWith(tenantKeyPrefix(tenantId));
 }
 
-export function tenantStorageBytes(tenantId: string): number {
+export async function tenantStorageBytes(tenantId: string): Promise<number> {
   if (useBlob()) {
     // Object listing is a network call per request, so the quota is estimated from the sizes recorded in the database
     // (asset versions + documents). Thumbnails and evidence snapshots are not counted in Blob mode.
-    const versions = get<{ total: number }>("SELECT COALESCE(SUM(size_bytes),0) AS total FROM asset_versions WHERE tenant_id = ?", tenantId)?.total ?? 0;
-    const documents = get<{ total: number }>("SELECT COALESCE(SUM(size_bytes),0) AS total FROM documents WHERE tenant_id = ?", tenantId)?.total ?? 0;
+    const versions = (await get<{ total: number }>("SELECT COALESCE(SUM(size_bytes),0) AS total FROM asset_versions WHERE tenant_id = ?", tenantId))?.total ?? 0;
+    const documents = (await get<{ total: number }>("SELECT COALESCE(SUM(size_bytes),0) AS total FROM documents WHERE tenant_id = ?", tenantId))?.total ?? 0;
     return versions + documents;
   }
   const root = absolutePath(`tenants/${tenantId}`);

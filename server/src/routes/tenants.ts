@@ -35,20 +35,20 @@ const tenantSettingsSchema = z
   })
   .strict();
 
-function uniqueSlug(name: string): string {
+async function uniqueSlug(name: string): Promise<string> {
   const base = slugify(name) || "workspace";
   let candidate = base;
   let counter = 2;
-  while (get("SELECT id FROM tenants WHERE slug = ?", candidate)) {
+  while (await get("SELECT id FROM tenants WHERE slug = ?", candidate)) {
     candidate = `${base}-${counter}`;
     counter += 1;
   }
   return candidate;
 }
 
-router.get("/", requireAuth, (req, res) => {
+router.get("/", requireAuth, async (req, res) => {
   res.json({
-    memberships: all(
+    memberships: await all(
       `SELECT t.id, t.name, t.slug, t.plan_id, t.status, t.trial_ends_at, m.role, m.created_at
        FROM memberships m JOIN tenants t ON t.id = m.tenant_id
        WHERE m.user_id = ? AND m.status = 'active' ORDER BY t.name`,
@@ -57,9 +57,9 @@ router.get("/", requireAuth, (req, res) => {
   });
 });
 
-router.post("/", requireAuth, (req, res, next) => {
+router.post("/", requireAuth, async (req, res, next) => {
   try {
-    if (config.singleCompany && !canBootstrapCompany()) {
+    if (config.singleCompany && !await canBootstrapCompany()) {
       throw forbidden("This installation runs a single company workspace. New organizations cannot be created.");
     }
     if (!req.user!.emailVerifiedAt) {
@@ -72,33 +72,33 @@ router.post("/", requireAuth, (req, res, next) => {
       }),
       req.body,
     );
-    const plan = getPlan(body.planId);
+    const plan = await getPlan(body.planId);
     const timestamp = nowIso();
     const tenantId = newId("ten");
     const trialEnds = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
     const periodEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 
-    tx(() => {
-      run(
+    await tx(async () => {
+      await run(
         `INSERT INTO tenants (id, name, slug, plan_id, status, trial_ends_at, data_region, settings_json, created_at, updated_at)
          VALUES (?, ?, ?, ?, 'trialing', ?, 'eu-west', ?, ?, ?)`,
         tenantId,
         body.name,
-        uniqueSlug(body.name),
+        await uniqueSlug(body.name),
         plan.id,
         trialEnds,
         JSON.stringify({ notifyHighPriority: true, notifyWeeklyDigest: true }),
         timestamp,
         timestamp,
       );
-      run(
+      await run(
         "INSERT INTO memberships (id, tenant_id, user_id, role, status, created_at) VALUES (?, ?, ?, 'owner', 'active', ?)",
         newId("mem"),
         tenantId,
         req.user!.id,
         timestamp,
       );
-      run(
+      await run(
         `INSERT INTO subscriptions (id, tenant_id, plan_id, status, provider, current_period_start, current_period_end, created_at, updated_at)
          VALUES (?, ?, ?, 'trialing', 'sandbox', ?, ?, ?, ?)`,
         newId("sub"),
@@ -109,7 +109,7 @@ router.post("/", requireAuth, (req, res, next) => {
         timestamp,
         timestamp,
       );
-      recordAudit({
+      await recordAudit({
         tenantId,
         actor: { id: req.user!.id, email: req.user!.email },
         action: "tenant.created",
@@ -121,7 +121,7 @@ router.post("/", requireAuth, (req, res, next) => {
     });
 
     res.status(201).json({
-      tenant: get("SELECT * FROM tenants WHERE id = ?", tenantId),
+      tenant: await get("SELECT * FROM tenants WHERE id = ?", tenantId),
       role: "owner" as Role,
     });
   } catch (error) {
@@ -129,12 +129,12 @@ router.post("/", requireAuth, (req, res, next) => {
   }
 });
 
-router.get("/current", requireAuth, requireTenant, (req, res) => {
+router.get("/current", requireAuth, requireTenant, async (req, res) => {
   const tenant = req.tenant!;
-  const subscription = getSubscription(tenant.id);
-  const limits = getLimits(tenant.id);
-  const plan = getPlan(tenant.planId);
-  const usage = usageSnapshot(tenant.id);
+  const subscription = await getSubscription(tenant.id);
+  const limits = await getLimits(tenant.id);
+  const plan = await getPlan(tenant.planId);
+  const usage = await usageSnapshot(tenant.id);
   res.json({
     tenant: {
       id: tenant.id,
@@ -173,7 +173,7 @@ router.get("/current", requireAuth, requireTenant, (req, res) => {
   });
 });
 
-router.patch("/current", requireAuth, requireTenant, requirePermission("org.manage"), (req, res, next) => {
+router.patch("/current", requireAuth, requireTenant, requirePermission("org.manage"), async (req, res, next) => {
   try {
     const body = parse(
       z.object({
@@ -192,14 +192,14 @@ router.patch("/current", requireAuth, requireTenant, requirePermission("org.mana
     ) {
       throw badRequest("The medium-priority threshold must be lower than the high-priority threshold.");
     }
-    run(
+    await run(
       "UPDATE tenants SET name = COALESCE(?, name), settings_json = ?, updated_at = ? WHERE id = ?",
       body.name ?? null,
       JSON.stringify(nextSettings),
       nowIso(),
       tenant.id,
     );
-    recordAudit({
+    await recordAudit({
       tenantId: tenant.id,
       actor: { id: req.user!.id, email: req.user!.email },
       action: "tenant.settings.updated",
@@ -214,24 +214,24 @@ router.patch("/current", requireAuth, requireTenant, requirePermission("org.mana
   }
 });
 
-router.get("/audit", requireAuth, requireTenant, requirePermission("audit.view"), (req, res) => {
+router.get("/audit", requireAuth, requireTenant, requirePermission("audit.view"), async (req, res) => {
   const limit = Math.min(200, Math.max(1, Number(req.query.limit ?? 100)));
   const offset = Math.max(0, Number(req.query.offset ?? 0));
-  const logs = all(
+  const logs = (await all(
     `SELECT id, actor_id, actor_email, action, entity_type, entity_id, metadata_json, ip, created_at
      FROM audit_logs WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?`,
     req.tenant!.id,
     limit,
     offset,
-  ).map((row: any) => ({ ...row, metadata: JSON.parse(row.metadata_json) }));
-  const total = get<{ count: number }>("SELECT COUNT(*) AS count FROM audit_logs WHERE tenant_id = ?", req.tenant!.id)?.count ?? 0;
+  )).map((row: any) => ({ ...row, metadata: JSON.parse(row.metadata_json) }));
+  const total = (await get<{ count: number }>("SELECT COUNT(*) AS count FROM audit_logs WHERE tenant_id = ?", req.tenant!.id))?.count ?? 0;
   res.json({ logs, total, limit, offset });
 });
 
 /* ---------------------------- search integration --------------------------- */
 
-function searchIntegrationResponse(tenantId: string) {
-  const resolved = resolveSearchConfig(tenantId);
+async function searchIntegrationResponse(tenantId: string) {
+  const resolved = await resolveSearchConfig(tenantId);
   const platform = liveDiscoveryStatus();
   return {
     provider: resolved.provider,
@@ -262,8 +262,8 @@ router.get(
   requireAuth,
   requireTenant,
   requirePermission("org.manage"),
-  (req, res) => {
-    res.json({ integration: searchIntegrationResponse(req.tenant!.id) });
+  async (req, res) => {
+    res.json({ integration: await searchIntegrationResponse(req.tenant!.id) });
   },
 );
 
@@ -272,7 +272,7 @@ router.put(
   requireAuth,
   requireTenant,
   requirePermission("org.manage"),
-  (req, res, next) => {
+  async (req, res, next) => {
     try {
       const body = parse(
         z.object({
@@ -282,8 +282,8 @@ router.put(
         }),
         req.body,
       );
-      const updated = saveSearchIntegration(req.tenant!.id, req.user!.id, body);
-      recordAudit({
+      const updated = await saveSearchIntegration(req.tenant!.id, req.user!.id, body);
+      await recordAudit({
         tenantId: req.tenant!.id,
         actor: { id: req.user!.id, email: req.user!.email },
         action: "search.integration.updated",
@@ -292,7 +292,7 @@ router.put(
         metadata: { provider: body.provider, apiKeyProvided: Boolean(body.apiKey), engineIdProvided: Boolean(body.engineId) },
         ip: clientIp(req),
       });
-      res.json({ integration: searchIntegrationResponse(req.tenant!.id), available: updated.available });
+      res.json({ integration: await searchIntegrationResponse(req.tenant!.id), available: updated.available });
     } catch (error) {
       next(error);
     }
@@ -304,10 +304,10 @@ router.delete(
   requireAuth,
   requireTenant,
   requirePermission("org.manage"),
-  (req, res, next) => {
+  async (req, res, next) => {
     try {
-      clearSearchIntegration(req.tenant!.id);
-      recordAudit({
+      await clearSearchIntegration(req.tenant!.id);
+      await recordAudit({
         tenantId: req.tenant!.id,
         actor: { id: req.user!.id, email: req.user!.email },
         action: "search.integration.removed",
@@ -315,7 +315,7 @@ router.delete(
         entityId: req.tenant!.id,
         ip: clientIp(req),
       });
-      res.json({ integration: searchIntegrationResponse(req.tenant!.id) });
+      res.json({ integration: await searchIntegrationResponse(req.tenant!.id) });
     } catch (error) {
       next(error);
     }
@@ -333,13 +333,13 @@ router.post(
         z.object({ query: z.string().trim().min(2).max(200).optional() }),
         req.body ?? {},
       );
-      const resolved = resolveSearchConfig(req.tenant!.id);
+      const resolved = await resolveSearchConfig(req.tenant!.id);
       if (!resolved.runtime) {
         throw badRequest(resolved.message || "Search API is not configured.");
       }
       const query = body.query || `"${req.tenant!.name}" product`;
       const result = await testSearchProvider(resolved.runtime, query);
-      recordAudit({
+      await recordAudit({
         tenantId: req.tenant!.id,
         actor: { id: req.user!.id, email: req.user!.email },
         action: "search.integration.tested",
@@ -357,8 +357,8 @@ router.post(
 
 /* ---------------------------------- members -------------------------------- */
 
-router.get("/members", requireAuth, requireTenant, requirePermission("members.view"), (req, res) => {
-  const members = all(
+router.get("/members", requireAuth, requireTenant, requirePermission("members.view"), async (req, res) => {
+  const members = await all(
     `SELECT m.id, m.user_id, m.role, m.status, m.created_at, u.email, u.display_name, u.email_verified_at,
             u.mfa_enabled, u.status AS user_status
      FROM memberships m JOIN users u ON u.id = m.user_id
@@ -366,7 +366,7 @@ router.get("/members", requireAuth, requireTenant, requirePermission("members.vi
        WHEN 'owner' THEN 1 WHEN 'manager' THEN 2 WHEN 'legal_approver' THEN 3 WHEN 'reviewer' THEN 4 ELSE 5 END, u.display_name`,
     req.tenant!.id,
   );
-  const invitations = all(
+  const invitations = await all(
     `SELECT id, email, role, expires_at, accepted_at, created_at
      FROM invitations WHERE tenant_id = ? AND accepted_at IS NULL ORDER BY created_at DESC`,
     req.tenant!.id,
@@ -379,27 +379,27 @@ const inviteSchema = z.object({
   role: z.enum(ASSIGNABLE_ROLES),
 });
 
-function createInvitation(tenantId: string, email: string, role: Role, invitedBy: string): { token: string; id: string } {
-  assertCanAddSeat(tenantId);
-  if (role === "legal_approver") assertCanAddApprover(tenantId);
+async function createInvitation(tenantId: string, email: string, role: Role, invitedBy: string): Promise<{ token: string; id: string }> {
+  await assertCanAddSeat(tenantId);
+  if (role === "legal_approver") await assertCanAddApprover(tenantId);
   if (role === "owner" && !config.singleCompany) {
     throw badRequest("Invite owners through the ownership transfer process, not a standard invitation.");
   }
-  const existingMember = get(
-    `SELECT m.id FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.tenant_id = ? AND u.email = ?`,
+  const existingMember = await get(
+    `SELECT m.id FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.tenant_id = ? AND lower(u.email) = lower(?)`,
     tenantId,
     email,
   );
   if (existingMember) throw conflict("That person is already a member of this organization.");
-  run(
-    "UPDATE invitations SET accepted_at = ? WHERE tenant_id = ? AND email = ? AND accepted_at IS NULL",
+  await run(
+    "UPDATE invitations SET accepted_at = ? WHERE tenant_id = ? AND lower(email) = lower(?) AND accepted_at IS NULL",
     nowIso(),
     tenantId,
     email,
   );
   const token = randomToken(24);
   const invitationId = newId("inv");
-  run(
+  await run(
     `INSERT INTO invitations (id, tenant_id, email, role, token_hash, invited_by, expires_at, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     invitationId,
@@ -423,20 +423,20 @@ function invitationEmail(tenantName: string, inviter: string, role: Role, token:
   };
 }
 
-router.post("/invitations", requireAuth, requireTenant, requirePermission("members.manage"), (req, res, next) => {
+router.post("/invitations", requireAuth, requireTenant, requirePermission("members.manage"), async (req, res, next) => {
   try {
     const body = parse(inviteSchema, req.body);
     const storedRole = toStoredRole(body.role);
-    const { token, id } = createInvitation(req.tenant!.id, body.email, storedRole, req.user!.id);
+    const { token, id } = await createInvitation(req.tenant!.id, body.email, storedRole, req.user!.id);
     const mail = invitationEmail(req.tenant!.name, req.user!.displayName, storedRole, token);
-    enqueueEmail({
+    await enqueueEmail({
       tenantId: req.tenant!.id,
       to: body.email,
       subject: mail.subject,
       body: mail.body,
       template: "member_invitation",
     });
-    recordAudit({
+    await recordAudit({
       tenantId: req.tenant!.id,
       actor: { id: req.user!.id, email: req.user!.email },
       action: "member.invited",
@@ -451,16 +451,16 @@ router.post("/invitations", requireAuth, requireTenant, requirePermission("membe
   }
 });
 
-router.delete("/invitations/:id", requireAuth, requireTenant, requirePermission("members.manage"), (req, res, next) => {
+router.delete("/invitations/:id", requireAuth, requireTenant, requirePermission("members.manage"), async (req, res, next) => {
   try {
-    const invite = get<{ id: string; email: string }>(
+    const invite = await get<{ id: string; email: string }>(
       "SELECT id, email FROM invitations WHERE id = ? AND tenant_id = ? AND accepted_at IS NULL",
       req.params.id,
       req.tenant!.id,
     );
     if (!invite) throw notFound("Invitation not found.");
-    run("UPDATE invitations SET accepted_at = ? WHERE id = ?", nowIso(), invite.id);
-    recordAudit({
+    await run("UPDATE invitations SET accepted_at = ? WHERE id = ?", nowIso(), invite.id);
+    await recordAudit({
       tenantId: req.tenant!.id,
       actor: { id: req.user!.id, email: req.user!.email },
       action: "invitation.revoked",
@@ -475,7 +475,7 @@ router.delete("/invitations/:id", requireAuth, requireTenant, requirePermission(
   }
 });
 
-router.patch("/members/:id", requireAuth, requireTenant, requirePermission("members.manage"), (req, res, next) => {
+router.patch("/members/:id", requireAuth, requireTenant, requirePermission("members.manage"), async (req, res, next) => {
   try {
     const body = parse(
       z.object({
@@ -485,7 +485,7 @@ router.patch("/members/:id", requireAuth, requireTenant, requirePermission("memb
       req.body,
     );
     const newRole = body.role ? toStoredRole(body.role) : undefined;
-    const membership = get<{ id: string; user_id: string; role: Role; status: string; email: string }>(
+    const membership = await get<{ id: string; user_id: string; role: Role; status: string; email: string }>(
       `SELECT m.id, m.user_id, m.role, m.status, u.email FROM memberships m JOIN users u ON u.id = m.user_id
        WHERE m.id = ? AND m.tenant_id = ?`,
       req.params.id,
@@ -500,22 +500,22 @@ router.patch("/members/:id", requireAuth, requireTenant, requirePermission("memb
       );
     }
     if (membership.role === "owner" && ((newRole !== undefined && newRole !== "owner") || body.status === "suspended")) {
-      const owners = get<{ count: number }>(
+      const owners = (await get<{ count: number }>(
         "SELECT COUNT(*) AS count FROM memberships WHERE tenant_id = ? AND role = 'owner' AND status = 'active'",
         req.tenant!.id,
-      )?.count ?? 0;
+      ))?.count ?? 0;
       if (owners <= 1) throw badRequest("An organization must keep at least one active owner.");
     }
     if (newRole === "legal_approver" && membership.role !== "legal_approver") {
-      assertCanAddApprover(req.tenant!.id);
+      await assertCanAddApprover(req.tenant!.id);
     }
-    run(
+    await run(
       "UPDATE memberships SET role = COALESCE(?, role), status = COALESCE(?, status) WHERE id = ?",
       newRole ?? null,
       body.status ?? null,
       membership.id,
     );
-    recordAudit({
+    await recordAudit({
       tenantId: req.tenant!.id,
       actor: { id: req.user!.id, email: req.user!.email },
       action: "member.updated",
@@ -530,9 +530,9 @@ router.patch("/members/:id", requireAuth, requireTenant, requirePermission("memb
   }
 });
 
-router.delete("/members/:id", requireAuth, requireTenant, requirePermission("members.manage"), (req, res, next) => {
+router.delete("/members/:id", requireAuth, requireTenant, requirePermission("members.manage"), async (req, res, next) => {
   try {
-    const membership = get<{ id: string; user_id: string; role: Role; email: string }>(
+    const membership = await get<{ id: string; user_id: string; role: Role; email: string }>(
       `SELECT m.id, m.user_id, m.role, u.email FROM memberships m JOIN users u ON u.id = m.user_id
        WHERE m.id = ? AND m.tenant_id = ?`,
       req.params.id,
@@ -540,15 +540,15 @@ router.delete("/members/:id", requireAuth, requireTenant, requirePermission("mem
     );
     if (!membership) throw notFound("Member not found.");
     if (membership.role === "owner") {
-      const owners = get<{ count: number }>(
+      const owners = (await get<{ count: number }>(
         "SELECT COUNT(*) AS count FROM memberships WHERE tenant_id = ? AND role = 'owner' AND status = 'active'",
         req.tenant!.id,
-      )?.count ?? 0;
+      ))?.count ?? 0;
       if (owners <= 1) throw badRequest("An organization must keep at least one active owner.");
     }
     if (config.singleCompany && membership.user_id === req.user!.id) throw badRequest("You cannot remove yourself.");
-    run("DELETE FROM memberships WHERE id = ?", membership.id);
-    recordAudit({
+    await run("DELETE FROM memberships WHERE id = ?", membership.id);
+    await recordAudit({
       tenantId: req.tenant!.id,
       actor: { id: req.user!.id, email: req.user!.email },
       action: "member.removed",
@@ -567,8 +567,8 @@ router.delete("/members/:id", requireAuth, requireTenant, requirePermission("mem
 
 export const invitationRouter = Router();
 
-invitationRouter.get("/:token", (req, res) => {
-  const row = get<{
+invitationRouter.get("/:token", async (req, res) => {
+  const row = await get<{
     id: string;
     email: string;
     role: Role;
@@ -597,10 +597,10 @@ invitationRouter.get("/:token", (req, res) => {
   });
 });
 
-invitationRouter.post("/:token/accept", requireAuth, (req, res, next) => {
+invitationRouter.post("/:token/accept", requireAuth, async (req, res, next) => {
   try {
     if (!req.user!.emailVerifiedAt) throw forbidden("Verify your email address before accepting an invitation.");
-    const row = get<{
+    const row = await get<{
       id: string;
       tenant_id: string;
       email: string;
@@ -619,18 +619,18 @@ invitationRouter.post("/:token/accept", requireAuth, (req, res, next) => {
     if (row.email.toLowerCase() !== req.user!.email.toLowerCase()) {
       throw forbidden("This invitation was issued to a different email address.");
     }
-    tx(() => {
-      const existing = get<{ id: string }>(
+    await tx(async () => {
+      const existing = await get<{ id: string }>(
         "SELECT id FROM memberships WHERE tenant_id = ? AND user_id = ?",
         row.tenant_id,
         req.user!.id,
       );
       if (existing) {
-        run("UPDATE memberships SET role = ?, status = 'active' WHERE id = ?", row.role, existing.id);
+        await run("UPDATE memberships SET role = ?, status = 'active' WHERE id = ?", row.role, existing.id);
       } else {
-        assertCanAddSeat(row.tenant_id);
-        if (row.role === "legal_approver") assertCanAddApprover(row.tenant_id);
-        run(
+        await assertCanAddSeat(row.tenant_id);
+        if (row.role === "legal_approver") await assertCanAddApprover(row.tenant_id);
+        await run(
           "INSERT INTO memberships (id, tenant_id, user_id, role, status, invited_by, created_at) VALUES (?, ?, ?, ?, 'active', ?, ?)",
           newId("mem"),
           row.tenant_id,
@@ -640,8 +640,8 @@ invitationRouter.post("/:token/accept", requireAuth, (req, res, next) => {
           nowIso(),
         );
       }
-      run("UPDATE invitations SET accepted_at = ? WHERE id = ?", nowIso(), row.id);
-      recordAudit({
+      await run("UPDATE invitations SET accepted_at = ? WHERE id = ?", nowIso(), row.id);
+      await recordAudit({
         tenantId: row.tenant_id,
         actor: { id: req.user!.id, email: req.user!.email },
         action: "invitation.accepted",
@@ -651,7 +651,7 @@ invitationRouter.post("/:token/accept", requireAuth, (req, res, next) => {
         ip: clientIp(req),
       });
     });
-    notifyRoles(
+    await notifyRoles(
       row.tenant_id,
       {
         type: "member.joined",
@@ -668,8 +668,8 @@ invitationRouter.post("/:token/accept", requireAuth, (req, res, next) => {
 });
 
 export const plansRouter = Router();
-plansRouter.get("/", (_req, res) => {
-  res.json({ plans: listPlans() });
+plansRouter.get("/", async (_req, res) => {
+  res.json({ plans: await listPlans() });
 });
 
 export default router;

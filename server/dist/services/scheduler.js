@@ -20,12 +20,17 @@ async function runDueSchedules() {
     running = true;
     let executed = 0;
     try {
-        const due = (0, db_1.all)(`SELECT id, tenant_id, brand_id, provider, cadence, created_by, query_json FROM scan_schedules
+        const dueAll = await (0, db_1.all)(`SELECT id, tenant_id, brand_id, provider, cadence, created_by, query_json FROM scan_schedules
        WHERE enabled = 1 AND next_run_at <= ?
-       ORDER BY next_run_at LIMIT 50`, (0, crypto_1.nowIso)())
-            // The Scheduled scans switch pauses a company's schedules without touching them; they resume where they were.
-            .filter((schedule) => (0, automation_1.getAutomation)(schedule.tenant_id).scheduledScans)
-            .slice(0, 5);
+       ORDER BY next_run_at LIMIT 50`, (0, crypto_1.nowIso)());
+        // The Scheduled scans switch pauses a company's schedules without touching them; they resume where they were.
+        const due = [];
+        for (const schedule of dueAll) {
+            if (due.length >= 5)
+                break;
+            if ((await (0, automation_1.getAutomation)(schedule.tenant_id)).scheduledScans)
+                due.push(schedule);
+        }
         for (const schedule of due) {
             try {
                 let query = {};
@@ -45,7 +50,7 @@ async function runDueSchedules() {
                     searchQueries: query.searchQueries,
                     maxPages: query.maxPages,
                 });
-                (0, db_1.run)("UPDATE scan_schedules SET last_run_at = ?, next_run_at = ? WHERE id = ?", (0, crypto_1.nowIso)(), (0, discovery_1.scheduleNext)(schedule.cadence), schedule.id);
+                await (0, db_1.run)("UPDATE scan_schedules SET last_run_at = ?, next_run_at = ? WHERE id = ?", (0, crypto_1.nowIso)(), (0, discovery_1.scheduleNext)(schedule.cadence), schedule.id);
                 executed += 1;
             }
             catch (error) {
@@ -56,8 +61,8 @@ async function runDueSchedules() {
                     scheduleId: schedule.id,
                     message,
                 }));
-                (0, db_1.run)("UPDATE scan_schedules SET last_run_at = ?, next_run_at = ? WHERE id = ?", (0, crypto_1.nowIso)(), (0, discovery_1.scheduleNext)("daily"), schedule.id);
-                (0, db_1.run)(`INSERT INTO audit_logs (id, tenant_id, actor_email, action, entity_type, entity_id, metadata_json, created_at)
+                await (0, db_1.run)("UPDATE scan_schedules SET last_run_at = ?, next_run_at = ? WHERE id = ?", (0, crypto_1.nowIso)(), (0, discovery_1.scheduleNext)("daily"), schedule.id);
+                await (0, db_1.run)(`INSERT INTO audit_logs (id, tenant_id, actor_email, action, entity_type, entity_id, metadata_json, created_at)
            VALUES (?, ?, 'scheduler@brandshield.local', 'scan.schedule.failed', 'scan_schedule', ?, ?, ?)`, (0, crypto_1.newId)("aud"), schedule.tenant_id, schedule.id, JSON.stringify({ error: message.slice(0, 500) }), (0, crypto_1.nowIso)());
             }
         }
@@ -99,26 +104,26 @@ async function runAutoScans() {
     autoRunning = true;
     let started = 0;
     try {
-        const brands = (0, db_1.all)(`SELECT b.id, b.tenant_id, b.brand_name FROM brands b
+        const brands = await (0, db_1.all)(`SELECT b.id, b.tenant_id, b.brand_name FROM brands b
        WHERE EXISTS (SELECT 1 FROM assets a WHERE a.brand_id = b.id AND a.status = 'ready')
        ORDER BY b.created_at`);
         const cutoff = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
         for (const brand of brands) {
             try {
-                if (!(0, automation_1.getAutomation)(brand.tenant_id).autoScan)
+                if (!(await (0, automation_1.getAutomation)(brand.tenant_id)).autoScan)
                     continue; // switched off in Scan Center
-                if (!(0, searchConfig_1.resolveSearchConfig)(brand.tenant_id).runtime)
+                if (!(await (0, searchConfig_1.resolveSearchConfig)(brand.tenant_id)).runtime)
                     continue; // no search provider connected for this company
-                const last = (0, db_1.get)("SELECT status, created_at, query_json FROM scans WHERE brand_id = ? AND mode = 'scheduled' AND provider = 'search' ORDER BY created_at DESC LIMIT 1", brand.id);
+                const last = await (0, db_1.get)("SELECT status, created_at, query_json FROM scans WHERE brand_id = ? AND mode = 'scheduled' AND provider = 'search' ORDER BY created_at DESC LIMIT 1", brand.id);
                 if (last && (last.status === "running" || last.status === "queued"))
                     continue;
                 if (last && last.created_at > cutoff(config_1.config.autoScanIntervalMinutes))
                     continue;
-                const actor = (0, db_1.get)(`SELECT u.id, u.email FROM memberships m JOIN users u ON u.id = m.user_id
+                const actor = await (0, db_1.get)(`SELECT u.id, u.email FROM memberships m JOIN users u ON u.id = m.user_id
            WHERE m.tenant_id = ? AND m.status = 'active' ORDER BY (m.role = 'owner') DESC, m.created_at LIMIT 1`, brand.tenant_id);
                 if (!actor)
                     continue;
-                const batch = nextAssetBatch((0, discovery_1.assetsForScan)(brand.tenant_id, brand.id).map((asset) => asset.id), last?.query_json);
+                const batch = nextAssetBatch((await (0, discovery_1.assetsForScan)(brand.tenant_id, brand.id)).map((asset) => asset.id), last?.query_json);
                 if (batch.length === 0)
                     continue;
                 await (0, discovery_1.createAndRunScan)({ tenantId: brand.tenant_id, brandId: brand.id, mode: "scheduled", provider: "search", actor, assetIds: batch });
@@ -158,10 +163,10 @@ function stopScheduler() {
         timer = null;
     }
 }
-function schedulerStatus() {
-    const flag = (0, db_1.get)("SELECT enabled FROM feature_flags WHERE key = 'scheduled_scans'");
-    const schedules = (0, db_1.get)("SELECT COUNT(*) AS count FROM scan_schedules WHERE enabled = 1")?.count ?? 0;
-    const next = (0, db_1.get)("SELECT next_run_at FROM scan_schedules WHERE enabled = 1 ORDER BY next_run_at LIMIT 1")?.next_run_at;
+async function schedulerStatus() {
+    const flag = await (0, db_1.get)("SELECT enabled FROM feature_flags WHERE key = 'scheduled_scans'");
+    const schedules = (await (0, db_1.get)("SELECT COUNT(*) AS count FROM scan_schedules WHERE enabled = 1"))?.count ?? 0;
+    const next = (await (0, db_1.get)("SELECT next_run_at FROM scan_schedules WHERE enabled = 1 ORDER BY next_run_at LIMIT 1"))?.next_run_at;
     return { enabled: Boolean(flag?.enabled), schedules, next: next ?? null };
 }
 //# sourceMappingURL=scheduler.js.map

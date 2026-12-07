@@ -52,8 +52,8 @@ beforeAll(async () => {
   fs.mkdirSync(storageDir, { recursive: true });
 });
 
-afterAll(() => {
-  closeDb();
+afterAll(async () => {
+  await closeDb();
   fs.rmSync(storageDir, { recursive: true, force: true });
 });
 
@@ -336,12 +336,12 @@ describe("end-to-end tenant workflow", () => {
     }
     const empty = await owner.put("/api/scans/automation").set(CSRF).set("X-Tenant-Id", tenantId).send({});
     expect(empty.status).toBe(422);
-    const audit = all<{ action: string }>("SELECT action FROM audit_logs WHERE tenant_id = ? AND action = 'scan.automation.changed'", tenantId);
+    const audit = await all<{ action: string }>("SELECT action FROM audit_logs WHERE tenant_id = ? AND action = 'scan.automation.changed'", tenantId);
     expect(audit.length).toBeGreaterThanOrEqual(2);
   });
 
   it("after a scan, every 100% detection, social media included, becomes a takedown request", async () => {
-    const scan = get<{ id: string }>("SELECT id FROM scans WHERE tenant_id = ? LIMIT 1", tenantId);
+    const scan = await get<{ id: string }>("SELECT id FROM scans WHERE tenant_id = ? LIMIT 1", tenantId);
     expect(scan).toBeTruthy();
     const stamp = new Date().toISOString();
     const cases: [string, number, string][] = [
@@ -352,32 +352,32 @@ describe("end-to-end tenant workflow", () => {
     ];
     for (const [key, score, url] of cases) {
       const host = new URL(url).hostname;
-      run(
+      await run(
         `INSERT INTO scan_results (id, tenant_id, scan_id, found_url, domain, page_title, image_url, image_object_key,
            discovered_at, provider_ref, is_mock, raw_json) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, 0, '{}')`,
         `res_${key}`, tenantId, scan!.id, url, host, key, stamp, `ref:${key}`,
       );
-      run(
+      await run(
         `INSERT INTO matches (id, tenant_id, scan_result_id, asset_id, score, priority, signals_json, model_version,
            review_status, created_at) VALUES (?, ?, ?, ?, ?, 'high', '{}', 'test', 'pending', ?)`,
         `mat_${key}`, tenantId, `res_${key}`, assetId, score, stamp,
       );
     }
-    const auto = autoTakedownForScan({ tenantId, scanId: scan!.id, actor: { id: ownerId, email: "owner@workflow.test" } });
+    const auto = await autoTakedownForScan({ tenantId, scanId: scan!.id, actor: { id: ownerId, email: "owner@workflow.test" } });
     expect(auto.created).toBe(2);
-    const created = all<{ match_id: string; source: string }>(
+    const created = await all<{ match_id: string; source: string }>(
       "SELECT match_id, source FROM takedown_requests WHERE match_id LIKE 'mat_auto-%' ORDER BY match_id",
     );
     expect(created.map((row) => row.match_id)).toEqual(["mat_auto-hi-shop", "mat_auto-hi-social"]);
     expect(created.every((row) => row.source === "auto")).toBe(true);
     // 99% / 91% were NOT sent: below 100% is not a match.
     for (const key of ["auto-mid-shop", "auto-edge-shop"]) {
-      const row = get<{ review_status: string }>("SELECT review_status FROM matches WHERE id = ?", `mat_${key}`);
+      const row = await get<{ review_status: string }>("SELECT review_status FROM matches WHERE id = ?", `mat_${key}`);
       expect(row?.review_status).toBe("pending");
-      expect(get("SELECT 1 FROM takedown_requests WHERE match_id = ?", `mat_${key}`)).toBeUndefined();
+      expect(await get("SELECT 1 FROM takedown_requests WHERE match_id = ?", `mat_${key}`)).toBeUndefined();
     }
     // Running it again must not duplicate anything.
-    const repeat = autoTakedownForScan({ tenantId, scanId: scan!.id, actor: { id: ownerId, email: "owner@workflow.test" } });
+    const repeat = await autoTakedownForScan({ tenantId, scanId: scan!.id, actor: { id: ownerId, email: "owner@workflow.test" } });
     expect(repeat.created).toBe(0);
   });
 
@@ -474,7 +474,7 @@ describe("end-to-end tenant workflow", () => {
     expect(saved.body.integration.keyConfigured).toBe(true);
     expect(saved.body.integration.available).toBe(true);
 
-    const row = get<{ api_key_encrypted: string }>(
+    const row = await get<{ api_key_encrypted: string }>(
       "SELECT api_key_encrypted FROM search_integrations WHERE tenant_id = ?",
       tenantId,
     );

@@ -9,31 +9,31 @@ import { countUnread, listNotifications } from "../services/notifications";
 
 const router = Router();
 
-router.get("/", requireAuth, requireTenant, (req, res) => {
+router.get("/", requireAuth, requireTenant, async (req, res) => {
   res.json({
-    notifications: listNotifications(req.user!.id, req.tenant!.id),
-    unread: countUnread(req.user!.id, req.tenant!.id),
+    notifications: await listNotifications(req.user!.id, req.tenant!.id),
+    unread: await countUnread(req.user!.id, req.tenant!.id),
   });
 });
 
-router.post("/:id/read", requireAuth, requireTenant, (req, res, next) => {
+router.post("/:id/read", requireAuth, requireTenant, async (req, res, next) => {
   try {
-    const notification = get(
+    const notification = await get(
       "SELECT id FROM notifications WHERE id = ? AND user_id = ? AND tenant_id = ?",
       req.params.id,
       req.user!.id,
       req.tenant!.id,
     );
     if (!notification) throw notFound("Notification not found.");
-    run("UPDATE notifications SET read_at = ? WHERE id = ?", nowIso(), req.params.id);
-    res.json({ ok: true, unread: countUnread(req.user!.id, req.tenant!.id) });
+    await run("UPDATE notifications SET read_at = ? WHERE id = ?", nowIso(), req.params.id);
+    res.json({ ok: true, unread: await countUnread(req.user!.id, req.tenant!.id) });
   } catch (error) {
     next(error);
   }
 });
 
-router.post("/read-all", requireAuth, requireTenant, (req, res) => {
-  run(
+router.post("/read-all", requireAuth, requireTenant, async (req, res) => {
+  await run(
     "UPDATE notifications SET read_at = ? WHERE user_id = ? AND tenant_id = ? AND read_at IS NULL",
     nowIso(),
     req.user!.id,
@@ -42,10 +42,10 @@ router.post("/read-all", requireAuth, requireTenant, (req, res) => {
   res.json({ ok: true, unread: 0 });
 });
 
-router.patch("/preferences", requireAuth, (req, res, next) => {
+router.patch("/preferences", requireAuth, async (req, res, next) => {
   try {
     const body = parse(z.object({ emailNotifications: z.boolean() }), req.body);
-    const user = get<{ notification_prefs_json: string }>(
+    const user = await get<{ notification_prefs_json: string }>(
       "SELECT notification_prefs_json FROM users WHERE id = ?",
       req.user!.id,
     );
@@ -56,7 +56,7 @@ router.patch("/preferences", requireAuth, (req, res, next) => {
       prefs = {};
     }
     prefs.emailNotifications = body.emailNotifications;
-    run("UPDATE users SET notification_prefs_json = ?, updated_at = ? WHERE id = ?", JSON.stringify(prefs), nowIso(), req.user!.id);
+    await run("UPDATE users SET notification_prefs_json = ?, updated_at = ? WHERE id = ?", JSON.stringify(prefs), nowIso(), req.user!.id);
     res.json({ ok: true, preferences: prefs });
   } catch (error) {
     next(error);

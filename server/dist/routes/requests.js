@@ -38,7 +38,7 @@ router.get("/config", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requi
         setupHint: (0, mailer_1.mailerConfigured)() ? "" : (0, mailer_1.mailerSetupHint)(),
     });
 });
-router.get("/", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("requests.view"), (req, res) => {
+router.get("/", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("requests.view"), async (req, res) => {
     const filters = ["t.tenant_id = ?"];
     const params = [req.tenant.id];
     const status = typeof req.query.status === "string" ? req.query.status : "";
@@ -48,14 +48,14 @@ router.get("/", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePerm
     }
     const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
     if (q) {
-        filters.push("(t.found_url LIKE ? OR t.domain LIKE ? OR b.brand_name LIKE ? OR a.title LIKE ?)");
+        filters.push("(t.found_url ILIKE ? OR t.domain ILIKE ? OR b.brand_name ILIKE ? OR a.title ILIKE ?)");
         const like = `%${q.replace(/[%_]/g, "")}%`;
         params.push(like, like, like, like);
     }
     const limit = Math.min(200, Math.max(1, Number(req.query.limit ?? 100)));
     const offset = Math.max(0, Number(req.query.offset ?? 0));
-    const requests = (0, db_1.all)(`${LIST_SQL} WHERE ${filters.join(" AND ")} ORDER BY t.created_at DESC, t.score DESC LIMIT ? OFFSET ?`, ...params, limit, offset);
-    const counts = (0, db_1.get)(`SELECT COUNT(*) AS total,
+    const requests = await (0, db_1.all)(`${LIST_SQL} WHERE ${filters.join(" AND ")} ORDER BY t.created_at DESC, t.score DESC LIMIT ? OFFSET ?`, ...params, limit, offset);
+    const counts = await (0, db_1.get)(`SELECT COUNT(*) AS total,
             SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
             SUM(CASE WHEN status = 'emailed' THEN 1 ELSE 0 END) AS emailed,
             SUM(CASE WHEN status = 'email_failed' THEN 1 ELSE 0 END) AS email_failed
@@ -76,9 +76,9 @@ router.get("/", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePerm
 router.post("/email-pending", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("requests.prepare"), async (req, res, next) => {
     try {
         const actor = { id: req.user.id, email: req.user.email };
-        const ids = (0, db_1.all)("SELECT id FROM takedown_requests WHERE tenant_id = ? AND status IN ('pending','email_failed') ORDER BY created_at LIMIT ?", req.tenant.id, MAX_BATCH).map((row) => row.id);
+        const ids = (await (0, db_1.all)("SELECT id FROM takedown_requests WHERE tenant_id = ? AND status IN ('pending','email_failed') ORDER BY created_at LIMIT ?", req.tenant.id, MAX_BATCH)).map((row) => row.id);
         const outcome = await (0, takedown_1.emailTakedownRequests)(req.tenant.id, ids, actor);
-        (0, audit_1.recordAudit)({
+        await (0, audit_1.recordAudit)({
             tenantId: req.tenant.id,
             actor,
             action: "takedown.email.retry",
@@ -95,9 +95,9 @@ router.post("/email-pending", auth_1.requireAuth, auth_1.requireTenant, (0, auth
         next(error);
     }
 });
-router.get("/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("requests.view"), (req, res, next) => {
+router.get("/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("requests.view"), async (req, res, next) => {
     try {
-        const request = (0, db_1.get)(`SELECT t.*, b.brand_name, a.title AS asset_title, a.asset_type,
+        const request = await (0, db_1.get)(`SELECT t.*, b.brand_name, a.title AS asset_title, a.asset_type,
               (SELECT av.thumb_key FROM asset_versions av WHERE av.asset_id = a.id AND av.version = a.current_version) AS asset_thumb_key,
               sr.page_title, sr.image_url, sr.image_object_key, sr.is_mock, m.priority, m.review_status
        FROM takedown_requests t
@@ -108,7 +108,7 @@ router.get("/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requireP
        WHERE t.id = ? AND t.tenant_id = ?`, req.params.id, req.tenant.id);
         if (!request)
             throw (0, errors_1.notFound)("Takedown request not found.");
-        const evidence = (0, db_1.all)(`SELECT id, captured_at, capture_method, checksum_sha256, limitations
+        const evidence = await (0, db_1.all)(`SELECT id, captured_at, capture_method, checksum_sha256, limitations
        FROM evidence_items WHERE tenant_id = ? AND match_id = ?`, req.tenant.id, request.match_id);
         res.json({ request, evidence });
     }
@@ -119,11 +119,11 @@ router.get("/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requireP
 /** Submits one request to the Google Form again (for example after adding the asset's Product URL). */
 router.post("/:id/submit-form", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("requests.prepare"), async (req, res, next) => {
     try {
-        const found = (0, db_1.get)("SELECT id FROM takedown_requests WHERE id = ? AND tenant_id = ?", req.params.id, req.tenant.id);
+        const found = await (0, db_1.get)("SELECT id FROM takedown_requests WHERE id = ? AND tenant_id = ?", req.params.id, req.tenant.id);
         if (!found)
             throw (0, errors_1.notFound)("Takedown request not found.");
         const outcome = await (0, takedownForm_1.submitTakedownForms)(req.tenant.id, [found.id], { id: req.user.id, email: req.user.email }, { force: true });
-        const request = (0, db_1.get)("SELECT form_status, form_error FROM takedown_requests WHERE id = ?", found.id);
+        const request = await (0, db_1.get)("SELECT form_status, form_error FROM takedown_requests WHERE id = ?", found.id);
         res.json({ submitted: outcome.submitted > 0, formStatus: request?.form_status ?? null, error: request?.form_error ?? null });
     }
     catch (error) {
@@ -133,12 +133,12 @@ router.post("/:id/submit-form", auth_1.requireAuth, auth_1.requireTenant, (0, au
 /** Sends one request to your mailbox again (for example after fixing the SMTP settings). */
 router.post("/:id/resend", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("requests.prepare"), async (req, res, next) => {
     try {
-        const found = (0, db_1.get)("SELECT id FROM takedown_requests WHERE id = ? AND tenant_id = ?", req.params.id, req.tenant.id);
+        const found = await (0, db_1.get)("SELECT id FROM takedown_requests WHERE id = ? AND tenant_id = ?", req.params.id, req.tenant.id);
         if (!found)
             throw (0, errors_1.notFound)("Takedown request not found.");
         const actor = { id: req.user.id, email: req.user.email };
         const outcome = await (0, takedown_1.emailTakedownRequests)(req.tenant.id, [found.id], actor);
-        (0, audit_1.recordAudit)({
+        await (0, audit_1.recordAudit)({
             tenantId: req.tenant.id,
             actor,
             action: "takedown.email.resend",
@@ -147,7 +147,7 @@ router.post("/:id/resend", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.
             metadata: { sent: outcome.sent, failed: outcome.failed },
             ip: (0, http_1.clientIp)(req),
         });
-        const request = (0, db_1.get)("SELECT * FROM takedown_requests WHERE id = ?", found.id);
+        const request = await (0, db_1.get)("SELECT * FROM takedown_requests WHERE id = ?", found.id);
         res.json({ request, sent: outcome.sent > 0, error: outcome.error ?? null });
     }
     catch (error) {
@@ -158,16 +158,16 @@ router.post("/:id/resend", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.
  * Deletes one request. The underlying detection is kept and goes back to Detection review as pending, so nothing
  * is lost and a person can decide again. Evidence already captured for it is kept as well.
  */
-router.delete("/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("requests.prepare"), (req, res, next) => {
+router.delete("/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("requests.prepare"), async (req, res, next) => {
     try {
-        const found = (0, db_1.get)("SELECT id, match_id, found_url, status FROM takedown_requests WHERE id = ? AND tenant_id = ?", req.params.id, req.tenant.id);
+        const found = await (0, db_1.get)("SELECT id, match_id, found_url, status FROM takedown_requests WHERE id = ? AND tenant_id = ?", req.params.id, req.tenant.id);
         if (!found)
             throw (0, errors_1.notFound)("Takedown request not found.");
-        (0, db_1.tx)(() => {
-            (0, db_1.run)("DELETE FROM takedown_requests WHERE id = ? AND tenant_id = ?", found.id, req.tenant.id);
-            (0, db_1.run)("UPDATE matches SET review_status = 'pending', reviewed_by = NULL, reviewed_at = NULL, review_reason = NULL, review_notes = NULL WHERE id = ? AND tenant_id = ? AND review_status = 'confirmed'", found.match_id, req.tenant.id);
+        await (0, db_1.tx)(async () => {
+            await (0, db_1.run)("DELETE FROM takedown_requests WHERE id = ? AND tenant_id = ?", found.id, req.tenant.id);
+            await (0, db_1.run)("UPDATE matches SET review_status = 'pending', reviewed_by = NULL, reviewed_at = NULL, review_reason = NULL, review_notes = NULL WHERE id = ? AND tenant_id = ? AND review_status = 'confirmed'", found.match_id, req.tenant.id);
         });
-        (0, audit_1.recordAudit)({
+        await (0, audit_1.recordAudit)({
             tenantId: req.tenant.id,
             actor: { id: req.user.id, email: req.user.email },
             action: "takedown.request.deleted",

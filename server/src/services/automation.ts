@@ -21,8 +21,8 @@ interface RawSettings {
   [key: string]: unknown;
 }
 
-function readSettings(tenantId: string): RawSettings {
-  const row = get<{ settings_json: string }>("SELECT settings_json FROM tenants WHERE id = ?", tenantId);
+async function readSettings(tenantId: string): Promise<RawSettings> {
+  const row = await get<{ settings_json: string }>("SELECT settings_json FROM tenants WHERE id = ?", tenantId);
   try {
     return JSON.parse(row?.settings_json ?? "{}") as RawSettings;
   } catch {
@@ -30,20 +30,20 @@ function readSettings(tenantId: string): RawSettings {
   }
 }
 
-export function getAutomation(tenantId: string): AutomationSwitches {
-  const settings = readSettings(tenantId);
+export async function getAutomation(tenantId: string): Promise<AutomationSwitches> {
+  const settings = await readSettings(tenantId);
   return {
     autoScan: settings.autoScanEnabled === true,
     scheduledScans: settings.scheduledScansEnabled !== false,
   };
 }
 
-export function setAutomation(tenantId: string, patch: Partial<AutomationSwitches>): AutomationSwitches {
+export async function setAutomation(tenantId: string, patch: Partial<AutomationSwitches>): Promise<AutomationSwitches> {
   // Merge into the existing settings so none of the other settings are touched.
-  const settings = readSettings(tenantId);
+  const settings = await readSettings(tenantId);
   if (patch.autoScan !== undefined) settings.autoScanEnabled = patch.autoScan;
   if (patch.scheduledScans !== undefined) settings.scheduledScansEnabled = patch.scheduledScans;
-  run("UPDATE tenants SET settings_json = ?, updated_at = ? WHERE id = ?", JSON.stringify(settings), nowIso(), tenantId);
+  await run("UPDATE tenants SET settings_json = ?, updated_at = ? WHERE id = ?", JSON.stringify(settings), nowIso(), tenantId);
   return getAutomation(tenantId);
 }
 
@@ -70,19 +70,19 @@ export interface AutomationStatus {
   };
 }
 
-export function automationStatus(tenantId: string): AutomationStatus {
-  const switches = getAutomation(tenantId);
-  const last = get<{ status: string; created_at: string; query_json: string }>(
+export async function automationStatus(tenantId: string): Promise<AutomationStatus> {
+  const switches = await getAutomation(tenantId);
+  const last = await get<{ status: string; created_at: string; query_json: string }>(
     `SELECT status, created_at, query_json FROM scans
      WHERE tenant_id = ? AND mode = 'scheduled' AND provider = 'search' ORDER BY created_at DESC LIMIT 1`,
     tenantId,
   );
-  const brand = get<{ id: string }>(
+  const brand = await get<{ id: string }>(
     `SELECT b.id FROM brands b WHERE b.tenant_id = ?
      AND EXISTS (SELECT 1 FROM assets a WHERE a.brand_id = b.id AND a.status = 'ready') ORDER BY b.created_at LIMIT 1`,
     tenantId,
   );
-  const ids = brand ? assetsForScan(tenantId, brand.id).map((asset) => asset.id) : [];
+  const ids = brand ? (await assetsForScan(tenantId, brand.id)).map((asset) => asset.id) : [];
   let position = 0;
   let lastRunAssets: number | null = null;
   if (last) {
@@ -99,7 +99,7 @@ export function automationStatus(tenantId: string): AutomationStatus {
   const due = last ? new Date(last.created_at).getTime() + intervalMs : Date.now();
   const available = config.autoScanEnabled;
   const enabled = available && switches.autoScan;
-  const schedule = get<{ count: number; next: string | null }>(
+  const schedule = await get<{ count: number; next: string | null }>(
     "SELECT COUNT(*) AS count, MIN(next_run_at) AS next FROM scan_schedules WHERE tenant_id = ? AND enabled = 1",
     tenantId,
   );

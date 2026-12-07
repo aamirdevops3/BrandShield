@@ -7,8 +7,8 @@ const db_1 = require("../db");
 const config_1 = require("../config");
 const crypto_1 = require("../lib/crypto");
 const discovery_1 = require("./discovery");
-function readSettings(tenantId) {
-    const row = (0, db_1.get)("SELECT settings_json FROM tenants WHERE id = ?", tenantId);
+async function readSettings(tenantId) {
+    const row = await (0, db_1.get)("SELECT settings_json FROM tenants WHERE id = ?", tenantId);
     try {
         return JSON.parse(row?.settings_json ?? "{}");
     }
@@ -16,30 +16,30 @@ function readSettings(tenantId) {
         return {};
     }
 }
-function getAutomation(tenantId) {
-    const settings = readSettings(tenantId);
+async function getAutomation(tenantId) {
+    const settings = await readSettings(tenantId);
     return {
         autoScan: settings.autoScanEnabled === true,
         scheduledScans: settings.scheduledScansEnabled !== false,
     };
 }
-function setAutomation(tenantId, patch) {
+async function setAutomation(tenantId, patch) {
     // Merge into the existing settings so none of the other settings are touched.
-    const settings = readSettings(tenantId);
+    const settings = await readSettings(tenantId);
     if (patch.autoScan !== undefined)
         settings.autoScanEnabled = patch.autoScan;
     if (patch.scheduledScans !== undefined)
         settings.scheduledScansEnabled = patch.scheduledScans;
-    (0, db_1.run)("UPDATE tenants SET settings_json = ?, updated_at = ? WHERE id = ?", JSON.stringify(settings), (0, crypto_1.nowIso)(), tenantId);
+    await (0, db_1.run)("UPDATE tenants SET settings_json = ?, updated_at = ? WHERE id = ?", JSON.stringify(settings), (0, crypto_1.nowIso)(), tenantId);
     return getAutomation(tenantId);
 }
-function automationStatus(tenantId) {
-    const switches = getAutomation(tenantId);
-    const last = (0, db_1.get)(`SELECT status, created_at, query_json FROM scans
+async function automationStatus(tenantId) {
+    const switches = await getAutomation(tenantId);
+    const last = await (0, db_1.get)(`SELECT status, created_at, query_json FROM scans
      WHERE tenant_id = ? AND mode = 'scheduled' AND provider = 'search' ORDER BY created_at DESC LIMIT 1`, tenantId);
-    const brand = (0, db_1.get)(`SELECT b.id FROM brands b WHERE b.tenant_id = ?
+    const brand = await (0, db_1.get)(`SELECT b.id FROM brands b WHERE b.tenant_id = ?
      AND EXISTS (SELECT 1 FROM assets a WHERE a.brand_id = b.id AND a.status = 'ready') ORDER BY b.created_at LIMIT 1`, tenantId);
-    const ids = brand ? (0, discovery_1.assetsForScan)(tenantId, brand.id).map((asset) => asset.id) : [];
+    const ids = brand ? (await (0, discovery_1.assetsForScan)(tenantId, brand.id)).map((asset) => asset.id) : [];
     let position = 0;
     let lastRunAssets = null;
     if (last) {
@@ -57,7 +57,7 @@ function automationStatus(tenantId) {
     const due = last ? new Date(last.created_at).getTime() + intervalMs : Date.now();
     const available = config_1.config.autoScanEnabled;
     const enabled = available && switches.autoScan;
-    const schedule = (0, db_1.get)("SELECT COUNT(*) AS count, MIN(next_run_at) AS next FROM scan_schedules WHERE tenant_id = ? AND enabled = 1", tenantId);
+    const schedule = await (0, db_1.get)("SELECT COUNT(*) AS count, MIN(next_run_at) AS next FROM scan_schedules WHERE tenant_id = ? AND enabled = 1", tenantId);
     return {
         autoScan: {
             enabled,

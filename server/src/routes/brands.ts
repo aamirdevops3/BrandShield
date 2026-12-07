@@ -25,8 +25,8 @@ const brandSchema = z.object({
   description: z.string().trim().max(2000).optional(),
 });
 
-function brandForTenant(tenantId: string, brandId: string): Record<string, unknown> {
-  const brand = get<Record<string, unknown>>(
+async function brandForTenant(tenantId: string, brandId: string): Promise<Record<string, unknown>> {
+  const brand = await get<Record<string, unknown>>(
     `SELECT b.*,
       (SELECT COUNT(*) FROM assets a WHERE a.brand_id = b.id AND a.tenant_id = b.tenant_id) AS asset_count,
       (SELECT COUNT(*) FROM takedown_requests t WHERE t.brand_id = b.id AND t.tenant_id = b.tenant_id) AS takedown_count,
@@ -40,8 +40,8 @@ function brandForTenant(tenantId: string, brandId: string): Record<string, unkno
   return brand;
 }
 
-router.get("/", requireAuth, requireTenant, requirePermission("brands.view"), (req, res) => {
-  const rows = all(
+router.get("/", requireAuth, requireTenant, requirePermission("brands.view"), async (req, res) => {
+  const rows = await all(
     `SELECT b.*,
       (SELECT COUNT(*) FROM assets a WHERE a.brand_id = b.id AND a.tenant_id = b.tenant_id) AS asset_count,
       (SELECT COUNT(*) FROM takedown_requests t WHERE t.brand_id = b.id AND t.tenant_id = b.tenant_id) AS takedown_count,
@@ -53,19 +53,19 @@ router.get("/", requireAuth, requireTenant, requirePermission("brands.view"), (r
   res.json({ brands: rows });
 });
 
-router.post("/", requireAuth, requireTenant, requirePermission("brands.manage"), (req, res, next) => {
+router.post("/", requireAuth, requireTenant, requirePermission("brands.manage"), async (req, res, next) => {
   try {
     const body = parse(brandSchema, req.body);
-    assertCanAddBrand(req.tenant!.id);
+    await assertCanAddBrand(req.tenant!.id);
     const id = newId("brd");
     const slugBase = body.brandName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "brand";
     let slug = slugBase;
     let n = 2;
-    while (get("SELECT id FROM brands WHERE tenant_id = ? AND slug = ?", req.tenant!.id, slug)) {
+    while (await get("SELECT id FROM brands WHERE tenant_id = ? AND slug = ?", req.tenant!.id, slug)) {
       slug = `${slugBase}-${n}`;
       n += 1;
     }
-    run(
+    await run(
       `INSERT INTO brands (id, tenant_id, brand_name, slug, website, legal_entity, country, contact_email,
         contact_phone, contact_address, description, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -83,7 +83,7 @@ router.post("/", requireAuth, requireTenant, requirePermission("brands.manage"),
       nowIso(),
       nowIso(),
     );
-    recordAudit({
+    await recordAudit({
       tenantId: req.tenant!.id,
       actor: { id: req.user!.id, email: req.user!.email },
       action: "brand.created",
@@ -92,16 +92,16 @@ router.post("/", requireAuth, requireTenant, requirePermission("brands.manage"),
       metadata: { brandName: body.brandName },
       ip: clientIp(req),
     });
-    res.status(201).json({ brand: get("SELECT * FROM brands WHERE id = ?", id) });
+    res.status(201).json({ brand: await get("SELECT * FROM brands WHERE id = ?", id) });
   } catch (error) {
     next(error);
   }
 });
 
-router.get("/:id", requireAuth, requireTenant, requirePermission("brands.view"), (req, res, next) => {
+router.get("/:id", requireAuth, requireTenant, requirePermission("brands.view"), async (req, res, next) => {
   try {
-    const brand = brandForTenant(req.tenant!.id, req.params.id);
-    const authorizations = all(
+    const brand = await brandForTenant(req.tenant!.id, req.params.id);
+    const authorizations = await all(
       `SELECT ca.*, u.display_name AS claimant_name, u.email AS claimant_email,
         (SELECT COUNT(*) FROM documents d WHERE d.authorization_id = ca.id) AS document_count
        FROM claimant_authorizations ca LEFT JOIN users u ON u.id = ca.user_id
@@ -109,13 +109,13 @@ router.get("/:id", requireAuth, requireTenant, requirePermission("brands.view"),
       req.params.id,
       req.tenant!.id,
     );
-    const documents = all(
+    const documents = await all(
       `SELECT id, title, doc_type, mime, size_bytes, checksum_sha256, authorization_id, created_at
        FROM documents WHERE tenant_id = ? AND brand_id = ? ORDER BY created_at DESC`,
       req.tenant!.id,
       req.params.id,
     );
-    const members = all(
+    const members = await all(
       `SELECT m.user_id, m.role, u.display_name, u.email, u.email_verified_at
        FROM memberships m JOIN users u ON u.id = m.user_id
        WHERE m.tenant_id = ? AND m.status = 'active' ORDER BY u.display_name`,
@@ -127,11 +127,11 @@ router.get("/:id", requireAuth, requireTenant, requirePermission("brands.view"),
   }
 });
 
-router.patch("/:id", requireAuth, requireTenant, requirePermission("brands.manage"), (req, res, next) => {
+router.patch("/:id", requireAuth, requireTenant, requirePermission("brands.manage"), async (req, res, next) => {
   try {
-    const existing = brandForTenant(req.tenant!.id, req.params.id);
+    const existing = await brandForTenant(req.tenant!.id, req.params.id);
     const body = parse(brandSchema.partial(), req.body);
-    run(
+    await run(
       `UPDATE brands SET brand_name = COALESCE(?, brand_name), website = COALESCE(?, website),
         legal_entity = COALESCE(?, legal_entity), country = COALESCE(?, country),
         contact_email = COALESCE(?, contact_email), contact_phone = COALESCE(?, contact_phone),
@@ -149,7 +149,7 @@ router.patch("/:id", requireAuth, requireTenant, requirePermission("brands.manag
       req.params.id,
       req.tenant!.id,
     );
-    recordAudit({
+    await recordAudit({
       tenantId: req.tenant!.id,
       actor: { id: req.user!.id, email: req.user!.email },
       action: "brand.updated",
@@ -158,7 +158,7 @@ router.patch("/:id", requireAuth, requireTenant, requirePermission("brands.manag
       metadata: { before: { brand_name: existing.brand_name }, changed: Object.keys(body) },
       ip: clientIp(req),
     });
-    res.json({ brand: get("SELECT * FROM brands WHERE id = ?", req.params.id) });
+    res.json({ brand: await get("SELECT * FROM brands WHERE id = ?", req.params.id) });
   } catch (error) {
     next(error);
   }
@@ -178,11 +178,11 @@ router.post(
   requireAuth,
   requireTenant,
   requirePermission("authorizations.manage"),
-  (req, res, next) => {
+  async (req, res, next) => {
     try {
-      const brand = brandForTenant(req.tenant!.id, req.params.id);
+      const brand = await brandForTenant(req.tenant!.id, req.params.id);
       const body = parse(authorizationSchema, req.body);
-      const member = get<{ id: string; display_name: string }>(
+      const member = await get<{ id: string; display_name: string }>(
         `SELECT u.id, u.display_name FROM memberships m JOIN users u ON u.id = m.user_id
          WHERE m.tenant_id = ? AND m.user_id = ? AND m.status = 'active'`,
         req.tenant!.id,
@@ -193,7 +193,7 @@ router.post(
         throw badRequest("The authorisation expiry date must be after its start date.");
       }
       const id = newId("aut");
-      run(
+      await run(
         `INSERT INTO claimant_authorizations (id, tenant_id, brand_id, user_id, authority_type, registration_reference,
            valid_from, valid_until, approval_status, notes, created_by, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
@@ -210,7 +210,7 @@ router.post(
         nowIso(),
         nowIso(),
       );
-      recordAudit({
+      await recordAudit({
         tenantId: req.tenant!.id,
         actor: { id: req.user!.id, email: req.user!.email },
         action: "authorization.created",
@@ -219,7 +219,7 @@ router.post(
         metadata: { brandId: brand.id, userId: body.userId, authorityType: body.authorityType },
         ip: clientIp(req),
       });
-      res.status(201).json({ authorization: get("SELECT * FROM claimant_authorizations WHERE id = ?", id) });
+      res.status(201).json({ authorization: await get("SELECT * FROM claimant_authorizations WHERE id = ?", id) });
     } catch (error) {
       next(error);
     }
@@ -231,9 +231,9 @@ router.patch(
   requireAuth,
   requireTenant,
   requirePermission("authorizations.manage"),
-  (req, res, next) => {
+  async (req, res, next) => {
     try {
-      const existing = get<Record<string, unknown>>(
+      const existing = await get<Record<string, unknown>>(
         "SELECT * FROM claimant_authorizations WHERE id = ? AND brand_id = ? AND tenant_id = ?",
         req.params.id,
         req.params.brandId,
@@ -250,18 +250,18 @@ router.patch(
         req.body,
       );
       if (body.approvalStatus === "approved") {
-        const docs = get<{ count: number }>(
+        const docs = (await get<{ count: number }>(
           "SELECT COUNT(*) AS count FROM documents WHERE tenant_id = ? AND authorization_id = ?",
           req.tenant!.id,
           String(existing.id),
-        )?.count ?? 0;
+        ))?.count ?? 0;
         if (docs === 0 && !existing.registration_reference && !body.registrationReference) {
           throw badRequest(
             "Attach a supporting document or record a registration reference before approving this authorisation.",
           );
         }
       }
-      run(
+      await run(
         `UPDATE claimant_authorizations SET approval_status = COALESCE(?, approval_status),
            notes = COALESCE(?, notes), registration_reference = COALESCE(?, registration_reference),
            valid_until = COALESCE(?, valid_until), updated_at = ?
@@ -273,7 +273,7 @@ router.patch(
         nowIso(),
         req.params.id,
       );
-      recordAudit({
+      await recordAudit({
         tenantId: req.tenant!.id,
         actor: { id: req.user!.id, email: req.user!.email },
         action: body.approvalStatus === "approved" ? "authorization.approved" : "authorization.updated",
@@ -282,7 +282,7 @@ router.patch(
         metadata: { before: existing.approval_status, after: body.approvalStatus ?? existing.approval_status },
         ip: clientIp(req),
       });
-      res.json({ authorization: get("SELECT * FROM claimant_authorizations WHERE id = ?", req.params.id) });
+      res.json({ authorization: await get("SELECT * FROM claimant_authorizations WHERE id = ?", req.params.id) });
     } catch (error) {
       next(error);
     }
@@ -297,7 +297,7 @@ router.post(
   upload.single("file"),
   async (req, res, next) => {
     try {
-      const brand = brandForTenant(req.tenant!.id, req.params.id);
+      const brand = await brandForTenant(req.tenant!.id, req.params.id);
       if (!req.file) throw badRequest("Attach a document file.");
       const title = (req.body.title as string | undefined)?.trim() || req.file.originalname;
       const docType = (req.body.docType as string | undefined) ?? "authorization_letter";
@@ -311,7 +311,7 @@ router.post(
       if (mime !== "application/pdf") await inspectImage(req.file.buffer);
       const authorizationId = (req.body.authorizationId as string | undefined) || null;
       if (authorizationId) {
-        const auth = get(
+        const auth = await get(
           "SELECT id FROM claimant_authorizations WHERE id = ? AND brand_id = ? AND tenant_id = ?",
           authorizationId,
           req.params.id,
@@ -322,11 +322,11 @@ router.post(
       const id = newId("doc");
       const ext = mime === "application/pdf" ? "pdf" : mime.split("/")[1];
       const objectKey = `tenants/${req.tenant!.id}/brands/${brand.id}/documents/${id}.${ext}`;
-      assertStorage(req.tenant!.id, req.file.buffer.length);
+      await assertStorage(req.tenant!.id, req.file.buffer.length);
       await saveBuffer(objectKey, req.file.buffer);
       const checksum = sha256(req.file.buffer);
       const size = await fileSize(objectKey);
-      run(
+      await run(
         `INSERT INTO documents (id, tenant_id, brand_id, authorization_id, title, doc_type, object_key,
            original_name, mime, size_bytes, checksum_sha256, created_by, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -344,7 +344,7 @@ router.post(
         req.user!.id,
         nowIso(),
       );
-      recordAudit({
+      await recordAudit({
         tenantId: req.tenant!.id,
         actor: { id: req.user!.id, email: req.user!.email },
         action: "document.uploaded",
@@ -375,17 +375,17 @@ router.get(
   requireAuth,
   requireTenant,
   requireAnyPermission(["authorizations.manage", "audit.view"]),
-  (req, res, next) => {
+  async (req, res, next) => {
     try {
-      brandForTenant(req.tenant!.id, req.params.id);
-      const doc = get<{ id: string; object_key: string; original_name: string }>(
+      await brandForTenant(req.tenant!.id, req.params.id);
+      const doc = await get<{ id: string; object_key: string; original_name: string }>(
         "SELECT id, object_key, original_name FROM documents WHERE id = ? AND brand_id = ? AND tenant_id = ?",
         req.params.documentId,
         req.params.id,
         req.tenant!.id,
       );
       if (!doc) throw notFound("Document not found.");
-      recordAudit({
+      await recordAudit({
         tenantId: req.tenant!.id,
         actor: { id: req.user!.id, email: req.user!.email },
         action: "document.downloaded",

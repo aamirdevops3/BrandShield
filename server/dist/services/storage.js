@@ -144,12 +144,12 @@ function tenantKeyPrefix(tenantId) {
 function keyBelongsToTenant(key, tenantId) {
     return key.startsWith(tenantKeyPrefix(tenantId));
 }
-function tenantStorageBytes(tenantId) {
+async function tenantStorageBytes(tenantId) {
     if (useBlob()) {
         // Object listing is a network call per request, so the quota is estimated from the sizes recorded in the database
         // (asset versions + documents). Thumbnails and evidence snapshots are not counted in Blob mode.
-        const versions = (0, db_1.get)("SELECT COALESCE(SUM(size_bytes),0) AS total FROM asset_versions WHERE tenant_id = ?", tenantId)?.total ?? 0;
-        const documents = (0, db_1.get)("SELECT COALESCE(SUM(size_bytes),0) AS total FROM documents WHERE tenant_id = ?", tenantId)?.total ?? 0;
+        const versions = (await (0, db_1.get)("SELECT COALESCE(SUM(size_bytes),0) AS total FROM asset_versions WHERE tenant_id = ?", tenantId))?.total ?? 0;
+        const documents = (await (0, db_1.get)("SELECT COALESCE(SUM(size_bytes),0) AS total FROM documents WHERE tenant_id = ?", tenantId))?.total ?? 0;
         return versions + documents;
     }
     const root = absolutePath(`tenants/${tenantId}`);

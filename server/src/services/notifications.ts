@@ -15,9 +15,9 @@ export interface EmailMessage {
  * the database so local development and tests never send real email. A
  * production adapter (SES/Postmark/etc.) must verify the sending domain.
  */
-export function enqueueEmail(message: EmailMessage): string {
+export async function enqueueEmail(message: EmailMessage): Promise<string> {
   const id = newId("eml");
-  run(
+  await run(
     `INSERT INTO email_outbox (id, tenant_id, to_email, subject, body, template, status, created_at)
      VALUES (?, ?, ?, ?, ?, ?, 'queued', ?)`,
     id,
@@ -40,9 +40,9 @@ export interface NotificationInput {
   link?: string;
 }
 
-export function notifyUser(input: NotificationInput): string {
+export async function notifyUser(input: NotificationInput): Promise<string> {
   const id = newId("ntf");
-  run(
+  await run(
     `INSERT INTO notifications (id, tenant_id, user_id, type, title, body, link, delivery_status, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, 'in_app', ?)`,
     id,
@@ -63,10 +63,10 @@ interface NotifyOptions {
   excludeUserId?: string;
 }
 
-export function notifyRoles(tenantId: string, input: Omit<NotificationInput, "tenantId" | "userId">, options: NotifyOptions = {}): number {
+export async function notifyRoles(tenantId: string, input: Omit<NotificationInput, "tenantId" | "userId">, options: NotifyOptions = {}): Promise<number> {
   const roles = options.roles ?? ["owner", "manager", "reviewer", "legal_approver"];
   const placeholders = roles.map(() => "?").join(",");
-  const members = all<{ user_id: string; email: string; display_name: string; notification_prefs_json: string }>(
+  const members = await all<{ user_id: string; email: string; display_name: string; notification_prefs_json: string }>(
     `SELECT m.user_id, u.email, u.display_name, u.notification_prefs_json
      FROM memberships m JOIN users u ON u.id = m.user_id
      WHERE m.tenant_id = ? AND m.status = 'active' AND u.status = 'active' AND m.role IN (${placeholders})`,
@@ -76,7 +76,7 @@ export function notifyRoles(tenantId: string, input: Omit<NotificationInput, "te
   let count = 0;
   for (const member of members) {
     if (options.excludeUserId && member.user_id === options.excludeUserId) continue;
-    notifyUser({ ...input, tenantId, userId: member.user_id });
+    await notifyUser({ ...input, tenantId, userId: member.user_id });
     count += 1;
     if (options.email) {
       let prefs: { emailNotifications?: boolean } = {};
@@ -86,7 +86,7 @@ export function notifyRoles(tenantId: string, input: Omit<NotificationInput, "te
         prefs = {};
       }
       if (prefs.emailNotifications !== false) {
-        enqueueEmail({
+        await enqueueEmail({
           tenantId,
           to: member.email,
           subject: options.email.subject,
@@ -99,13 +99,13 @@ export function notifyRoles(tenantId: string, input: Omit<NotificationInput, "te
   return count;
 }
 
-export function notifyHighPriorityDetection(
+export async function notifyHighPriorityDetection(
   tenantId: string,
   brandName: string,
   matchId: string,
   score: number,
-): void {
-  const settingsRow = get<{ settings_json: string }>("SELECT settings_json FROM tenants WHERE id = ?", tenantId);
+): Promise<void> {
+  const settingsRow = await get<{ settings_json: string }>("SELECT settings_json FROM tenants WHERE id = ?", tenantId);
   let settings: { notifyHighPriority?: boolean } = {};
   try {
     settings = JSON.parse(settingsRow?.settings_json ?? "{}") as { notifyHighPriority?: boolean };
@@ -113,7 +113,7 @@ export function notifyHighPriorityDetection(
     settings = {};
   }
   if (settings.notifyHighPriority === false) return;
-  notifyRoles(
+  await notifyRoles(
     tenantId,
     {
       type: "detection.high_priority",
@@ -125,8 +125,8 @@ export function notifyHighPriorityDetection(
   );
 }
 
-export function listNotifications(userId: string, tenantId: string, limit = 30): Record<string, unknown>[] {
-  return all(
+export async function listNotifications(userId: string, tenantId: string, limit = 30): Promise<Record<string, unknown>[]> {
+  return await all(
     `SELECT * FROM notifications WHERE user_id = ? AND tenant_id = ? ORDER BY created_at DESC LIMIT ?`,
     userId,
     tenantId,
@@ -134,12 +134,12 @@ export function listNotifications(userId: string, tenantId: string, limit = 30):
   );
 }
 
-export function countUnread(userId: string, tenantId: string): number {
+export async function countUnread(userId: string, tenantId: string): Promise<number> {
   return (
-    get<{ count: number }>(
+    (await get<{ count: number }>(
       "SELECT COUNT(*) AS count FROM notifications WHERE user_id = ? AND tenant_id = ? AND read_at IS NULL",
       userId,
       tenantId,
-    )?.count ?? 0
+    ))?.count ?? 0
   );
 }

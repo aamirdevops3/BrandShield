@@ -18,31 +18,31 @@ import { notifyRoles } from "../services/notifications";
 
 const router = Router();
 
-router.get("/subscription", requireAuth, requireTenant, requirePermission("billing.view"), (req, res) => {
-  const subscription = getSubscription(req.tenant!.id);
-  const plan = getPlan(subscription.plan_id);
-  const usage = usageSnapshot(req.tenant!.id);
+router.get("/subscription", requireAuth, requireTenant, requirePermission("billing.view"), async (req, res) => {
+  const subscription = await getSubscription(req.tenant!.id);
+  const plan = await getPlan(subscription.plan_id);
+  const usage = await usageSnapshot(req.tenant!.id);
   res.json({
     subscription,
     plan: {
       ...plan,
-      limits: getLimits(req.tenant!.id),
+      limits: await getLimits(req.tenant!.id),
       features: JSON.parse(plan.features_json) as string[],
     },
     usage,
-    plans: listPlans(),
+    plans: await listPlans(),
     sandbox: true,
     note:
       "Billing is in sandbox mode. No payment provider is integrated and no charge is made. Quotas are enforced server-side.",
   });
 });
 
-router.post("/change-plan", requireAuth, requireTenant, requirePermission("billing.manage"), (req, res, next) => {
+router.post("/change-plan", requireAuth, requireTenant, requirePermission("billing.manage"), async (req, res, next) => {
   try {
     const body = parse(z.object({ planId: z.enum(["starter", "growth", "professional", "enterprise"]) }), req.body);
-    const before = getSubscription(req.tenant!.id).plan_id;
-    changePlan(req.tenant!.id, body.planId);
-    recordAudit({
+    const before = (await getSubscription(req.tenant!.id)).plan_id;
+    await changePlan(req.tenant!.id, body.planId);
+    await recordAudit({
       tenantId: req.tenant!.id,
       actor: { id: req.user!.id, email: req.user!.email },
       action: "billing.plan.changed",
@@ -55,23 +55,23 @@ router.post("/change-plan", requireAuth, requireTenant, requirePermission("billi
       ok: true,
       sandbox: true,
       message: "Plan changed in sandbox mode. No payment was taken.",
-      subscription: getSubscription(req.tenant!.id),
+      subscription: await getSubscription(req.tenant!.id),
     });
   } catch (error) {
     next(error);
   }
 });
 
-router.post("/cancel", requireAuth, requireTenant, requirePermission("billing.manage"), (req, res, next) => {
+router.post("/cancel", requireAuth, requireTenant, requirePermission("billing.manage"), async (req, res, next) => {
   try {
     const body = parse(z.object({ reason: z.string().trim().min(4).max(1000) }), req.body);
-    run(
+    await run(
       "UPDATE subscriptions SET status = 'cancelled', updated_at = ? WHERE tenant_id = ?",
       nowIso(),
       req.tenant!.id,
     );
-    run("UPDATE tenants SET status = 'cancelled', updated_at = ? WHERE id = ?", nowIso(), req.tenant!.id);
-    recordAudit({
+    await run("UPDATE tenants SET status = 'cancelled', updated_at = ? WHERE id = ?", nowIso(), req.tenant!.id);
+    await recordAudit({
       tenantId: req.tenant!.id,
       actor: { id: req.user!.id, email: req.user!.email },
       action: "billing.subscription.cancelled",
@@ -80,7 +80,7 @@ router.post("/cancel", requireAuth, requireTenant, requirePermission("billing.ma
       metadata: { reason: body.reason, sandbox: true },
       ip: clientIp(req),
     });
-    notifyRoles(
+    await notifyRoles(
       req.tenant!.id,
       {
         type: "billing.cancelled",
@@ -100,11 +100,11 @@ router.post("/cancel", requireAuth, requireTenant, requirePermission("billing.ma
   }
 });
 
-router.get("/usage", requireAuth, requireTenant, requirePermission("billing.view"), (req, res) => {
+router.get("/usage", requireAuth, requireTenant, requirePermission("billing.view"), async (req, res) => {
   res.json({
-    usage: usageSnapshot(req.tenant!.id),
-    limits: getLimits(req.tenant!.id),
-    subscription: getSubscription(req.tenant!.id),
+    usage: await usageSnapshot(req.tenant!.id),
+    limits: await getLimits(req.tenant!.id),
+    subscription: await getSubscription(req.tenant!.id),
   });
 });
 

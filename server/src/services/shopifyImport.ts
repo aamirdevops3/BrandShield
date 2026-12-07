@@ -222,7 +222,7 @@ export function startShopifyImport(input: {
 
 async function importOne(job: ImportJob, image: ShopifyImage, input: { tenantId: string; userId: string; userEmail: string; brandId: string; ip?: string | null }): Promise<void> {
   const originalName = `${image.origin === "csv-url" ? "csvurl" : "shopify"}:${image.imageUrl}`.slice(0, 200);
-  if (get("SELECT 1 AS x FROM asset_versions WHERE tenant_id = ? AND original_name = ?", input.tenantId, originalName)) {
+  if (await get("SELECT 1 AS x FROM asset_versions WHERE tenant_id = ? AND original_name = ?", input.tenantId, originalName)) {
     job.skippedExisting += 1;
     return;
   }
@@ -233,12 +233,12 @@ async function importOne(job: ImportJob, image: ShopifyImage, input: { tenantId:
   });
   if (fetched.status >= 400) throw new Error(`HTTP ${fetched.status}`);
   const checksum = sha256(fetched.buffer);
-  if (get("SELECT 1 AS x FROM asset_versions WHERE tenant_id = ? AND checksum_sha256 = ?", input.tenantId, checksum)) {
+  if (await get("SELECT 1 AS x FROM asset_versions WHERE tenant_id = ? AND checksum_sha256 = ?", input.tenantId, checksum)) {
     job.skippedExisting += 1;
     return;
   }
   const inspected = await inspectImage(fetched.buffer);
-  assertCanAddAsset(input.tenantId, fetched.buffer.length);
+  await assertCanAddAsset(input.tenantId, fetched.buffer.length);
   const features = await extractFeatures(fetched.buffer);
   const thumbnail = await makeThumbnail(fetched.buffer);
   const assetId = newId("ast");
@@ -252,8 +252,8 @@ async function importOne(job: ImportJob, image: ShopifyImage, input: { tenantId:
     .filter(Boolean)
     .join("\n")
     .slice(0, 2000);
-  tx(() => {
-    run(
+  await tx(async () => {
+    await run(
       `INSERT INTO assets (id, tenant_id, brand_id, asset_type, title, sku, collection, season, description,
          rights_notes, status, current_version, width, height, dhash, ahash, avg_color, created_by, created_at, updated_at)
        VALUES (?, ?, ?, 'product_photo', ?, ?, ?, NULL, ?, ?, 'ready', 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -276,7 +276,7 @@ async function importOne(job: ImportJob, image: ShopifyImage, input: { tenantId:
       timestamp,
       timestamp,
     );
-    run(
+    await run(
       `INSERT INTO asset_versions (id, asset_id, tenant_id, version, object_key, thumb_key, original_name,
          mime, size_bytes, checksum_sha256, uploaded_by, created_at)
        VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -350,7 +350,7 @@ async function runImport(
     job.message = error instanceof Error ? error.message : "Import failed.";
   } finally {
     job.finishedAt = nowIso();
-    recordAudit({
+    await recordAudit({
       tenantId: input.tenantId,
       actor: { id: input.userId, email: input.userEmail },
       action: job.source === "csv-url" ? "asset.import.csv_urls" : "asset.import.shopify",
@@ -443,7 +443,7 @@ export function startCsvUrlImport(input: {
     // Duplicate: this page was already imported earlier (or earlier in this run) – skip without fetching it.
     const sourceLine = `Source: ${pageUrl}`;
     if (
-      get(
+      await get(
         "SELECT 1 AS x FROM assets WHERE tenant_id = ? AND brand_id = ? AND instr(description, ?) > 0 LIMIT 1",
         input.tenantId,
         input.brandId,

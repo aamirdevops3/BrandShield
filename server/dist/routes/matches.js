@@ -19,7 +19,7 @@ const REVIEW_STATUSES = [
     "duplicate",
     "escalated",
 ];
-router.get("/", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("matches.view"), (req, res) => {
+router.get("/", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("matches.view"), async (req, res) => {
     const filters = ["m.tenant_id = ?"];
     const params = [req.tenant.id];
     if (req.query.status) {
@@ -56,7 +56,7 @@ router.get("/", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePerm
     }
     const limit = Math.min(200, Math.max(1, Number(req.query.limit ?? 60)));
     const offset = Math.max(0, Number(req.query.offset ?? 0));
-    const matches = (0, db_1.all)(`SELECT m.*, a.title AS asset_title,
+    const matches = await (0, db_1.all)(`SELECT m.*, a.title AS asset_title,
             (SELECT av.thumb_key FROM asset_versions av WHERE av.asset_id = a.id AND av.version = a.current_version) AS asset_thumb_key,
             a.asset_type,
             sr.found_url, sr.domain, sr.page_title, sr.image_url, sr.image_object_key, sr.is_mock, sr.discovered_at,
@@ -71,20 +71,20 @@ router.get("/", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePerm
      JOIN brands b ON b.id = a.brand_id
      LEFT JOIN users u ON u.id = m.reviewed_by
      WHERE ${filters.join(" AND ")} ORDER BY m.score DESC, m.created_at DESC LIMIT ? OFFSET ?`, ...params, limit, offset);
-    const stats = (0, db_1.get)(`SELECT
+    const stats = await (0, db_1.get)(`SELECT
       COUNT(*) AS total,
       SUM(CASE WHEN review_status = 'pending' THEN 1 ELSE 0 END) AS pending,
       SUM(CASE WHEN review_status = 'confirmed' THEN 1 ELSE 0 END) AS confirmed,
       SUM(CASE WHEN review_status = 'false_positive' THEN 1 ELSE 0 END) AS false_positive,
       SUM(CASE WHEN review_status = 'authorized' THEN 1 ELSE 0 END) AS authorized,
       SUM(CASE WHEN priority = 'high' AND review_status = 'pending' THEN 1 ELSE 0 END) AS high_pending,
-      AVG(CASE WHEN reviewed_at IS NOT NULL THEN (julianday(reviewed_at) - julianday(created_at)) * 1440 END) AS avg_review_minutes
+      AVG(CASE WHEN reviewed_at IS NOT NULL THEN EXTRACT(EPOCH FROM (reviewed_at::timestamptz - created_at::timestamptz)) / 60 END) AS avg_review_minutes
      FROM matches WHERE tenant_id = ?`, req.tenant.id);
     res.json({ matches, stats, limit, offset });
 });
-router.get("/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("matches.view"), (req, res, next) => {
+router.get("/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("matches.view"), async (req, res, next) => {
     try {
-        const match = (0, db_1.get)(`SELECT m.*, a.title AS asset_title, a.asset_type, a.description AS asset_description,
+        const match = await (0, db_1.get)(`SELECT m.*, a.title AS asset_title, a.asset_type, a.description AS asset_description,
               a.rights_notes, a.width AS asset_width, a.height AS asset_height,
               av.object_key AS asset_object_key, av.thumb_key AS asset_thumb_key,
               av.checksum_sha256 AS asset_checksum, av.version AS asset_version,
@@ -103,7 +103,7 @@ router.get("/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requireP
        WHERE m.id = ? AND m.tenant_id = ?`, req.params.id, req.tenant.id);
         if (!match)
             throw (0, errors_1.notFound)("Match not found.");
-        const evidence = (0, db_1.all)(`SELECT e.id, e.captured_at, e.capture_method, e.checksum_sha256, e.limitations
+        const evidence = await (0, db_1.all)(`SELECT e.id, e.captured_at, e.capture_method, e.checksum_sha256, e.limitations
        FROM evidence_items e WHERE e.tenant_id = ? AND e.match_id = ?`, req.tenant.id, req.params.id);
         res.json({ match: { ...match, signals: JSON.parse(match.signals_json) }, evidence });
     }
@@ -111,25 +111,25 @@ router.get("/:id", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requireP
         next(error);
     }
 });
-router.patch("/:id/review", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("matches.review"), (req, res, next) => {
+router.patch("/:id/review", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePermission)("matches.review"), async (req, res, next) => {
     try {
         const body = (0, http_1.parse)(zod_1.z.object({
             status: zod_1.z.enum(REVIEW_STATUSES),
             reason: zod_1.z.string().trim().min(4).max(500),
             notes: zod_1.z.string().trim().max(2000).optional(),
         }), req.body);
-        const match = (0, db_1.get)("SELECT id, review_status, asset_id, scan_result_id, score FROM matches WHERE id = ? AND tenant_id = ?", req.params.id, req.tenant.id);
+        const match = await (0, db_1.get)("SELECT id, review_status, asset_id, scan_result_id, score FROM matches WHERE id = ? AND tenant_id = ?", req.params.id, req.tenant.id);
         if (!match)
             throw (0, errors_1.notFound)("Match not found.");
-        const locked = (0, db_1.get)("SELECT id, status FROM takedown_requests WHERE match_id = ? AND tenant_id = ?", match.id, req.tenant.id);
+        const locked = await (0, db_1.get)("SELECT id, status FROM takedown_requests WHERE match_id = ? AND tenant_id = ?", match.id, req.tenant.id);
         if (locked) {
             throw (0, errors_1.conflict)("This detection already has a takedown request, so its review can no longer be changed.");
         }
         if (match.review_status === body.status) {
             throw (0, errors_1.badRequest)("That is already the review status for this detection.");
         }
-        (0, db_1.run)("UPDATE matches SET review_status = ?, reviewed_by = ?, reviewed_at = ?, review_reason = ?, review_notes = ? WHERE id = ?", body.status, req.user.id, (0, crypto_1.nowIso)(), body.reason, body.notes ?? null, match.id);
-        (0, audit_1.recordAudit)({
+        await (0, db_1.run)("UPDATE matches SET review_status = ?, reviewed_by = ?, reviewed_at = ?, review_reason = ?, review_notes = ? WHERE id = ?", body.status, req.user.id, (0, crypto_1.nowIso)(), body.reason, body.notes ?? null, match.id);
+        await (0, audit_1.recordAudit)({
             tenantId: req.tenant.id,
             actor: { id: req.user.id, email: req.user.email },
             action: "match.reviewed",
@@ -145,7 +145,7 @@ router.patch("/:id/review", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1
             ip: (0, http_1.clientIp)(req),
         });
         res.json({
-            match: (0, db_1.get)(`SELECT m.*, u.display_name AS reviewer_name FROM matches m LEFT JOIN users u ON u.id = m.reviewed_by
+            match: await (0, db_1.get)(`SELECT m.*, u.display_name AS reviewer_name FROM matches m LEFT JOIN users u ON u.id = m.reviewed_by
          WHERE m.id = ?`, match.id),
         });
     }
@@ -183,7 +183,7 @@ router.post("/:id/takedown", auth_1.requireAuth, auth_1.requireTenant, (0, auth_
             });
             return;
         }
-        (0, takedown_1.declineTakedown)({
+        await (0, takedown_1.declineTakedown)({
             tenantId: req.tenant.id,
             actor,
             matchId: req.params.id,

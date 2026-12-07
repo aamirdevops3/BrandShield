@@ -52,31 +52,31 @@ export interface SubscriptionRow {
   updated_at: string;
 }
 
-export function listPlans(): (PlanRow & { limits: PlanLimits; features: string[] })[] {
-  return all<PlanRow>("SELECT * FROM plans ORDER BY sort_order ASC").map((plan) => ({
+export async function listPlans(): Promise<(PlanRow & { limits: PlanLimits; features: string[] })[]> {
+  return (await all<PlanRow>("SELECT * FROM plans ORDER BY sort_order ASC")).map((plan) => ({
     ...plan,
     limits: JSON.parse(plan.limits_json) as PlanLimits,
     features: JSON.parse(plan.features_json) as string[],
   }));
 }
 
-export function getPlan(planId: string): PlanRow {
-  const plan = get<PlanRow>("SELECT * FROM plans WHERE id = ?", planId);
+export async function getPlan(planId: string): Promise<PlanRow> {
+  const plan = await get<PlanRow>("SELECT * FROM plans WHERE id = ?", planId);
   if (!plan) throw new Error(`Unknown plan ${planId}`);
   return plan;
 }
 
-export function getSubscription(tenantId: string): SubscriptionRow {
-  const sub = get<SubscriptionRow>("SELECT * FROM subscriptions WHERE tenant_id = ?", tenantId);
+export async function getSubscription(tenantId: string): Promise<SubscriptionRow> {
+  const sub = await get<SubscriptionRow>("SELECT * FROM subscriptions WHERE tenant_id = ?", tenantId);
   if (!sub) throw new Error(`Missing subscription for tenant ${tenantId}`);
   return sub;
 }
 
-export function getLimits(tenantId: string): PlanLimits {
+export async function getLimits(tenantId: string): Promise<PlanLimits> {
   // Single-company mode: plan quotas are not enforced.
   if (config.singleCompany) return UNLIMITED;
-  const sub = getSubscription(tenantId);
-  return JSON.parse(getPlan(sub.plan_id).limits_json) as PlanLimits;
+  const sub = await getSubscription(tenantId);
+  return JSON.parse((await getPlan(sub.plan_id)).limits_json) as PlanLimits;
 }
 
 export function monthStartIso(): string {
@@ -95,41 +95,41 @@ export interface UsageSnapshot {
   takedowns: number;
 }
 
-export function usageSnapshot(tenantId: string): UsageSnapshot {
-  const brands = get<{ count: number }>("SELECT COUNT(*) AS count FROM brands WHERE tenant_id = ?", tenantId)?.count ?? 0;
-  const assets = get<{ count: number }>("SELECT COUNT(*) AS count FROM assets WHERE tenant_id = ?", tenantId)?.count ?? 0;
-  const seats = get<{ count: number }>(
+export async function usageSnapshot(tenantId: string): Promise<UsageSnapshot> {
+  const brands = (await get<{ count: number }>("SELECT COUNT(*) AS count FROM brands WHERE tenant_id = ?", tenantId))?.count ?? 0;
+  const assets = (await get<{ count: number }>("SELECT COUNT(*) AS count FROM assets WHERE tenant_id = ?", tenantId))?.count ?? 0;
+  const seats = (await get<{ count: number }>(
     "SELECT COUNT(*) AS count FROM memberships WHERE tenant_id = ? AND status = 'active'",
     tenantId,
-  )?.count ?? 0;
-  const pendingInvites = get<{ count: number }>(
+  ))?.count ?? 0;
+  const pendingInvites = (await get<{ count: number }>(
     "SELECT COUNT(*) AS count FROM invitations WHERE tenant_id = ? AND accepted_at IS NULL AND expires_at > ?",
     tenantId,
     nowIso(),
-  )?.count ?? 0;
-  const scanCreditsUsed = get<{ total: number }>(
+  ))?.count ?? 0;
+  const scanCreditsUsed = (await get<{ total: number }>(
     "SELECT COALESCE(SUM(quantity),0) AS total FROM usage_records WHERE tenant_id = ? AND metric = 'scan_credit' AND created_at >= ?",
     tenantId,
     monthStartIso(),
-  )?.total ?? 0;
-  const storageBytes = tenantStorageBytes(tenantId);
-  const evidenceBytes = get<{ total: number }>(
+  ))?.total ?? 0;
+  const storageBytes = await tenantStorageBytes(tenantId);
+  const evidenceBytes = (await get<{ total: number }>(
     "SELECT COUNT(*) AS total FROM evidence_items WHERE tenant_id = ?",
     tenantId,
-  )?.total ?? 0;
+  ))?.total ?? 0;
   const takedowns =
-    get<{ count: number }>("SELECT COUNT(*) AS count FROM takedown_requests WHERE tenant_id = ?", tenantId)?.count ?? 0;
+    (await get<{ count: number }>("SELECT COUNT(*) AS count FROM takedown_requests WHERE tenant_id = ?", tenantId))?.count ?? 0;
   return { brands, assets, seats, pendingInvites, scanCreditsUsed, storageBytes, evidenceBytes, takedowns };
 }
 
-export function recordUsage(
+export async function recordUsage(
   tenantId: string,
   metric: string,
   quantity: number,
   sourceId?: string | null,
   note?: string,
-): void {
-  run(
+): Promise<void> {
+  await run(
     "INSERT INTO usage_records (id, tenant_id, metric, quantity, source_id, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
     newId("usg"),
     tenantId,
@@ -150,22 +150,22 @@ function checkLimit(used: number, limit: number, label: string, extra?: Record<s
   }
 }
 
-export function assertCanAddBrand(tenantId: string): void {
-  const limits = getLimits(tenantId);
-  const usage = usageSnapshot(tenantId);
-  checkLimit(usage.brands, limits.brands, "brands", { plan: getSubscription(tenantId).plan_id });
+export async function assertCanAddBrand(tenantId: string): Promise<void> {
+  const limits = await getLimits(tenantId);
+  const usage = await usageSnapshot(tenantId);
+  checkLimit(usage.brands, limits.brands, "brands", { plan: (await getSubscription(tenantId)).plan_id });
 }
 
-export function assertCanAddAsset(tenantId: string, incomingBytes = 0): void {
-  const limits = getLimits(tenantId);
-  const usage = usageSnapshot(tenantId);
-  checkLimit(usage.assets, limits.assets, "protected assets", { plan: getSubscription(tenantId).plan_id });
-  assertStorage(tenantId, incomingBytes);
+export async function assertCanAddAsset(tenantId: string, incomingBytes = 0): Promise<void> {
+  const limits = await getLimits(tenantId);
+  const usage = await usageSnapshot(tenantId);
+  checkLimit(usage.assets, limits.assets, "protected assets", { plan: (await getSubscription(tenantId)).plan_id });
+  await assertStorage(tenantId, incomingBytes);
 }
 
-export function assertStorage(tenantId: string, incomingBytes: number): void {
-  const limits = getLimits(tenantId);
-  const usage = usageSnapshot(tenantId);
+export async function assertStorage(tenantId: string, incomingBytes: number): Promise<void> {
+  const limits = await getLimits(tenantId);
+  const usage = await usageSnapshot(tenantId);
   const nextStorage = usage.storageBytes + incomingBytes;
   if (nextStorage > limits.storageMb * 1024 * 1024) {
     throw quotaExceeded("Your plan storage limit would be exceeded by this upload.", {
@@ -175,16 +175,16 @@ export function assertStorage(tenantId: string, incomingBytes: number): void {
   }
 }
 
-export function assertCanAddSeat(tenantId: string): void {
-  const limits = getLimits(tenantId);
-  const usage = usageSnapshot(tenantId);
+export async function assertCanAddSeat(tenantId: string): Promise<void> {
+  const limits = await getLimits(tenantId);
+  const usage = await usageSnapshot(tenantId);
   const used = usage.seats + usage.pendingInvites;
-  checkLimit(used, limits.seats, "team seats", { plan: getSubscription(tenantId).plan_id });
+  checkLimit(used, limits.seats, "team seats", { plan: (await getSubscription(tenantId)).plan_id });
 }
 
-export function assertCanAddApprover(tenantId: string): void {
-  const limits = getLimits(tenantId);
-  const approvers = get<{ count: number }>(
+export async function assertCanAddApprover(tenantId: string): Promise<void> {
+  const limits = await getLimits(tenantId);
+  const approvers = (await get<{ count: number }>(
     `SELECT
        (SELECT COUNT(*) FROM memberships WHERE tenant_id = ? AND role = 'legal_approver' AND status = 'active') +
        (SELECT COUNT(*) FROM invitations WHERE tenant_id = ? AND role = 'legal_approver'
@@ -192,7 +192,7 @@ export function assertCanAddApprover(tenantId: string): void {
     tenantId,
     tenantId,
     nowIso(),
-  )?.count ?? 0;
+  ))?.count ?? 0;
   if (approvers >= limits.approvers) {
     throw quotaExceeded(
       `Your plan allows ${limits.approvers} legal approver${limits.approvers === 1 ? "" : "s"} including pending invitations. Upgrade to add another.`,
@@ -201,9 +201,9 @@ export function assertCanAddApprover(tenantId: string): void {
   }
 }
 
-export function assertScanCredits(tenantId: string, cost: number): void {
-  const limits = getLimits(tenantId);
-  const usage = usageSnapshot(tenantId);
+export async function assertScanCredits(tenantId: string, cost: number): Promise<void> {
+  const limits = await getLimits(tenantId);
+  const usage = await usageSnapshot(tenantId);
   if (usage.scanCreditsUsed + cost > limits.scanCreditsPerMonth) {
     throw quotaExceeded("Not enough scan credits remaining this month on your plan.", {
       used: usage.scanCreditsUsed,
@@ -213,8 +213,8 @@ export function assertScanCredits(tenantId: string, cost: number): void {
   }
 }
 
-export function assertScheduledScans(tenantId: string): void {
-  const limits = getLimits(tenantId);
+export async function assertScheduledScans(tenantId: string): Promise<void> {
+  const limits = await getLimits(tenantId);
   if (!limits.scheduledScans) {
     throw quotaExceeded("Scheduled scans are not included in your plan. Upgrade to Growth or higher.");
   }
@@ -224,26 +224,26 @@ export function scanCostForAssetCount(count: number): number {
   return Math.max(1, Math.ceil(count / 5));
 }
 
-export function changePlan(tenantId: string, planId: string): void {
-  const plan = getPlan(planId);
+export async function changePlan(tenantId: string, planId: string): Promise<void> {
+  const plan = await getPlan(planId);
   const limits = JSON.parse(plan.limits_json) as PlanLimits;
-  const usage = usageSnapshot(tenantId);
+  const usage = await usageSnapshot(tenantId);
   if (usage.brands > limits.brands || usage.assets > limits.assets || usage.seats > limits.seats) {
     throw quotaExceeded(
       "The selected plan is smaller than your current usage. Remove records or seats before downgrading.",
       { usage, limits },
     );
   }
-  run(
+  await run(
     "UPDATE subscriptions SET plan_id = ?, status = 'active', updated_at = ? WHERE tenant_id = ?",
     planId,
     nowIso(),
     tenantId,
   );
-  run("UPDATE tenants SET plan_id = ?, status = 'active', updated_at = ? WHERE id = ?", planId, nowIso(), tenantId);
+  await run("UPDATE tenants SET plan_id = ?, status = 'active', updated_at = ? WHERE id = ?", planId, nowIso(), tenantId);
   const periodEnd = new Date();
   periodEnd.setUTCMonth(periodEnd.getUTCMonth() + 1);
-  run(
+  await run(
     "UPDATE subscriptions SET current_period_start = ?, current_period_end = ? WHERE tenant_id = ?",
     nowIso(),
     periodEnd.toISOString(),

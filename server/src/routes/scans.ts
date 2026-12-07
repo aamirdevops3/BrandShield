@@ -16,11 +16,11 @@ import { recordAudit } from "../services/audit";
 const router = Router();
 
 /** Background automation: the Automatic scanning and Scheduled scans switches, with live status. */
-router.get("/automation", requireAuth, requireTenant, requirePermission("scans.view"), (req, res) => {
-  res.json(automationStatus(req.tenant!.id));
+router.get("/automation", requireAuth, requireTenant, requirePermission("scans.view"), async (req, res) => {
+  res.json(await automationStatus(req.tenant!.id));
 });
 
-router.put("/automation", requireAuth, requireTenant, requirePermission("scans.manage"), (req, res, next) => {
+router.put("/automation", requireAuth, requireTenant, requirePermission("scans.manage"), async (req, res, next) => {
   try {
     const body = parse(
       z.object({ autoScan: z.boolean().optional(), scheduledScans: z.boolean().optional() }).refine(
@@ -32,10 +32,10 @@ router.put("/automation", requireAuth, requireTenant, requirePermission("scans.m
     if (body.autoScan === true && !config.autoScanEnabled) {
       throw badRequest("Automatic scanning is disabled on this deployment (AUTO_SCAN_ENABLED=false in the server .env).");
     }
-    if (body.scheduledScans === true) assertScheduledScans(req.tenant!.id);
-    const before = automationStatus(req.tenant!.id);
-    setAutomation(req.tenant!.id, body);
-    recordAudit({
+    if (body.scheduledScans === true) await assertScheduledScans(req.tenant!.id);
+    const before = await automationStatus(req.tenant!.id);
+    await setAutomation(req.tenant!.id, body);
+    await recordAudit({
       tenantId: req.tenant!.id,
       actor: { id: req.user!.id, email: req.user!.email },
       action: "scan.automation.changed",
@@ -47,14 +47,14 @@ router.put("/automation", requireAuth, requireTenant, requirePermission("scans.m
       },
       ip: clientIp(req),
     });
-    res.json(automationStatus(req.tenant!.id));
+    res.json(await automationStatus(req.tenant!.id));
   } catch (error) {
     next(error);
   }
 });
 
-router.get("/providers", requireAuth, requireTenant, requirePermission("scans.view"), (_req, res) => {
-  const resolvedSearch = resolveSearchConfig(_req.tenant!.id);
+router.get("/providers", requireAuth, requireTenant, requirePermission("scans.view"), async (_req, res) => {
+  const resolvedSearch = await resolveSearchConfig(_req.tenant!.id);
   const live = liveDiscoveryStatus(resolvedSearch.runtime);
   const lens = live.searchMode === "lens";
   res.json({
@@ -96,7 +96,7 @@ router.get("/providers", requireAuth, requireTenant, requirePermission("scans.vi
       },
     ],
     defaultProvider: live.crawlAvailable ? "crawl" : live.searchAvailable ? "search" : "manual",
-    scheduledScansIncluded: getLimits(_req.tenant!.id).scheduledScans,
+    scheduledScansIncluded: (await getLimits(_req.tenant!.id)).scheduledScans,
     maxCrawlPages: config.crawlMaxPages,
     defaultCrawlPages: config.crawlDefaultPages,
     liveDiscovery: live,
@@ -142,14 +142,14 @@ router.post("/", requireAuth, requireTenant, requirePermission("scans.manage"), 
     res.status(201).json({
       scanId: result.scanId,
       matchCount: result.matchCount,
-      scan: get("SELECT * FROM scans WHERE id = ?", result.scanId),
+      scan: await get("SELECT * FROM scans WHERE id = ?", result.scanId),
     });
   } catch (error) {
     next(error);
   }
 });
 
-router.get("/", requireAuth, requireTenant, requirePermission("scans.view"), (req, res) => {
+router.get("/", requireAuth, requireTenant, requirePermission("scans.view"), async (req, res) => {
   const filters = ["s.tenant_id = ?"];
   const params: (string | number)[] = [req.tenant!.id];
   if (req.query.brandId) {
@@ -160,7 +160,7 @@ router.get("/", requireAuth, requireTenant, requirePermission("scans.view"), (re
     filters.push("s.status = ?");
     params.push(req.query.status as string);
   }
-  const scans = all(
+  const scans = await all(
     `SELECT s.*, b.brand_name,
        (SELECT COUNT(*) FROM scan_results sr WHERE sr.scan_id = s.id) AS results,
        (SELECT COUNT(*) FROM matches m JOIN scan_results sr ON sr.id = m.scan_result_id WHERE sr.scan_id = s.id) AS matches,
@@ -173,9 +173,9 @@ router.get("/", requireAuth, requireTenant, requirePermission("scans.view"), (re
   res.json({ scans });
 });
 
-router.get("/:id", requireAuth, requireTenant, requirePermission("scans.view"), (req, res, next) => {
+router.get("/:id", requireAuth, requireTenant, requirePermission("scans.view"), async (req, res, next) => {
   try {
-    const scan = get<Record<string, unknown>>(
+    const scan = await get<Record<string, unknown>>(
       `SELECT s.*, b.brand_name, u.display_name AS created_by_name
        FROM scans s JOIN brands b ON b.id = s.brand_id LEFT JOIN users u ON u.id = s.created_by
        WHERE s.id = ? AND s.tenant_id = ?`,
@@ -183,17 +183,17 @@ router.get("/:id", requireAuth, requireTenant, requirePermission("scans.view"), 
       req.tenant!.id,
     );
     if (!scan) throw notFound("Scan not found.");
-    const results = all(
-      `SELECT sr.*, a.title AS asset_title, a.id AS matched_asset_id,
+    const results = await all(
+      `SELECT sr.*,
+         (SELECT a.title FROM matches m JOIN assets a ON a.id = m.asset_id WHERE m.scan_result_id = sr.id ORDER BY m.score DESC LIMIT 1) AS asset_title,
+         (SELECT m.asset_id FROM matches m WHERE m.scan_result_id = sr.id ORDER BY m.score DESC LIMIT 1) AS matched_asset_id,
          (SELECT COUNT(*) FROM matches m WHERE m.scan_result_id = sr.id) AS match_count,
          (SELECT MAX(score) FROM matches m WHERE m.scan_result_id = sr.id) AS top_score,
          (SELECT priority FROM matches m WHERE m.scan_result_id = sr.id ORDER BY score DESC LIMIT 1) AS top_priority,
          (SELECT id FROM matches m WHERE m.scan_result_id = sr.id ORDER BY score DESC LIMIT 1) AS top_match_id
        FROM scan_results sr
-       LEFT JOIN matches m ON m.scan_result_id = sr.id
-       LEFT JOIN assets a ON a.id = m.asset_id
        WHERE sr.scan_id = ? AND sr.tenant_id = ?
-       GROUP BY sr.id ORDER BY top_score DESC`,
+       ORDER BY top_score DESC NULLS LAST`,
       req.params.id,
       req.tenant!.id,
     );
@@ -206,9 +206,9 @@ router.get("/:id", requireAuth, requireTenant, requirePermission("scans.view"), 
   }
 });
 
-router.post("/:id/cancel", requireAuth, requireTenant, requirePermission("scans.manage"), (req, res, next) => {
+router.post("/:id/cancel", requireAuth, requireTenant, requirePermission("scans.manage"), async (req, res, next) => {
   try {
-    const scan = get<{ id: string; status: string }>(
+    const scan = await get<{ id: string; status: string }>(
       "SELECT id, status FROM scans WHERE id = ? AND tenant_id = ?",
       req.params.id,
       req.tenant!.id,
@@ -217,8 +217,8 @@ router.post("/:id/cancel", requireAuth, requireTenant, requirePermission("scans.
     if (!["queued", "running"].includes(scan.status)) {
       throw badRequest("Only queued or running scans can be cancelled.");
     }
-    run("UPDATE scans SET status = 'cancelled', finished_at = ? WHERE id = ?", nowIso(), scan.id);
-    recordAudit({
+    await run("UPDATE scans SET status = 'cancelled', finished_at = ? WHERE id = ?", nowIso(), scan.id);
+    await recordAudit({
       tenantId: req.tenant!.id,
       actor: { id: req.user!.id, email: req.user!.email },
       action: "scan.cancelled",
@@ -234,8 +234,8 @@ router.post("/:id/cancel", requireAuth, requireTenant, requirePermission("scans.
 
 /* -------------------------------- schedules ------------------------------- */
 
-router.get("/schedules/list", requireAuth, requireTenant, requirePermission("scans.view"), (req, res) => {
-  const schedules = all(
+router.get("/schedules/list", requireAuth, requireTenant, requirePermission("scans.view"), async (req, res) => {
+  const schedules = await all(
     `SELECT s.*, b.brand_name FROM scan_schedules s JOIN brands b ON b.id = s.brand_id
      WHERE s.tenant_id = ? ORDER BY s.created_at DESC`,
     req.tenant!.id,
@@ -243,9 +243,9 @@ router.get("/schedules/list", requireAuth, requireTenant, requirePermission("sca
   res.json({ schedules });
 });
 
-router.post("/schedules", requireAuth, requireTenant, requirePermission("scans.manage"), (req, res, next) => {
+router.post("/schedules", requireAuth, requireTenant, requirePermission("scans.manage"), async (req, res, next) => {
   try {
-    assertScheduledScans(req.tenant!.id);
+    await assertScheduledScans(req.tenant!.id);
     const body = parse(
       z.object({
         brandId: z.string().min(3),
@@ -261,7 +261,7 @@ router.post("/schedules", requireAuth, requireTenant, requirePermission("scans.m
       throw badRequest("Manual inspection is for one-off URLs. Choose live crawl or search API for a schedule.");
     }
     const live = liveDiscoveryStatus();
-    const tenantSearch = resolveSearchConfig(req.tenant!.id);
+    const tenantSearch = await resolveSearchConfig(req.tenant!.id);
     if (body.provider === "crawl") {
       if (!live.crawlAvailable) throw badRequest("Live crawl discovery is disabled on this deployment.");
       if (!body.seedUrls || body.seedUrls.length === 0) throw badRequest("Add at least one public seed URL for a crawl schedule.");
@@ -269,7 +269,7 @@ router.post("/schedules", requireAuth, requireTenant, requirePermission("scans.m
     if (body.provider === "search" && !tenantSearch.runtime) {
       throw badRequest(tenantSearch.message || "Internet-wide search discovery is not configured. Connect a provider in Settings → Integrations first.");
     }
-    const brand = get("SELECT id FROM brands WHERE id = ? AND tenant_id = ?", body.brandId, req.tenant!.id);
+    const brand = await get("SELECT id FROM brands WHERE id = ? AND tenant_id = ?", body.brandId, req.tenant!.id);
     if (!brand) throw badRequest("Select a brand in this organization.");
     const id = newId("sch");
     const nextRun = scheduleNext(body.cadence);
@@ -278,7 +278,7 @@ router.post("/schedules", requireAuth, requireTenant, requirePermission("scans.m
       ...(body.provider === "crawl" ? { seedUrls: body.seedUrls?.slice(0, 5), maxPages } : {}),
       ...(body.provider === "search" ? { searchQueries: body.searchQueries?.slice(0, 5), maxPages } : {}),
     });
-    run(
+    await run(
       `INSERT INTO scan_schedules (id, tenant_id, brand_id, provider, cadence, enabled, next_run_at, created_by, created_at, query_json)
        VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
       id,
@@ -291,7 +291,7 @@ router.post("/schedules", requireAuth, requireTenant, requirePermission("scans.m
       nowIso(),
       queryJson,
     );
-    recordAudit({
+    await recordAudit({
       tenantId: req.tenant!.id,
       actor: { id: req.user!.id, email: req.user!.email },
       action: "scan.schedule.created",
@@ -300,16 +300,16 @@ router.post("/schedules", requireAuth, requireTenant, requirePermission("scans.m
       metadata: { brandId: body.brandId, cadence: body.cadence, provider: body.provider, maxPages },
       ip: clientIp(req),
     });
-    res.status(201).json({ schedule: get("SELECT * FROM scan_schedules WHERE id = ?", id) });
+    res.status(201).json({ schedule: await get("SELECT * FROM scan_schedules WHERE id = ?", id) });
   } catch (error) {
     next(error);
   }
 });
 
-router.patch("/schedules/:id", requireAuth, requireTenant, requirePermission("scans.manage"), (req, res, next) => {
+router.patch("/schedules/:id", requireAuth, requireTenant, requirePermission("scans.manage"), async (req, res, next) => {
   try {
-    assertScheduledScans(req.tenant!.id);
-    const existing = get<{ id: string; cadence: string; enabled: number }>(
+    await assertScheduledScans(req.tenant!.id);
+    const existing = await get<{ id: string; cadence: string; enabled: number }>(
       "SELECT id, cadence, enabled FROM scan_schedules WHERE id = ? AND tenant_id = ?",
       req.params.id,
       req.tenant!.id,
@@ -317,14 +317,14 @@ router.patch("/schedules/:id", requireAuth, requireTenant, requirePermission("sc
     if (!existing) throw notFound("Schedule not found.");
     const body = parse(z.object({ enabled: z.boolean().optional(), cadence: z.enum(["daily", "weekly"]).optional() }), req.body);
     const cadence = body.cadence ?? existing.cadence;
-    run(
+    await run(
       "UPDATE scan_schedules SET enabled = COALESCE(?, enabled), cadence = ?, next_run_at = ? WHERE id = ?",
       body.enabled === undefined ? null : body.enabled ? 1 : 0,
       cadence,
       scheduleNext(cadence as "daily" | "weekly"),
       existing.id,
     );
-    recordAudit({
+    await recordAudit({
       tenantId: req.tenant!.id,
       actor: { id: req.user!.id, email: req.user!.email },
       action: "scan.schedule.updated",
@@ -333,18 +333,18 @@ router.patch("/schedules/:id", requireAuth, requireTenant, requirePermission("sc
       metadata: { enabled: body.enabled, cadence },
       ip: clientIp(req),
     });
-    res.json({ schedule: get("SELECT * FROM scan_schedules WHERE id = ?", existing.id) });
+    res.json({ schedule: await get("SELECT * FROM scan_schedules WHERE id = ?", existing.id) });
   } catch (error) {
     next(error);
   }
 });
 
-router.delete("/schedules/:id", requireAuth, requireTenant, requirePermission("scans.manage"), (req, res, next) => {
+router.delete("/schedules/:id", requireAuth, requireTenant, requirePermission("scans.manage"), async (req, res, next) => {
   try {
-    const existing = get("SELECT id FROM scan_schedules WHERE id = ? AND tenant_id = ?", req.params.id, req.tenant!.id);
+    const existing = await get("SELECT id FROM scan_schedules WHERE id = ? AND tenant_id = ?", req.params.id, req.tenant!.id);
     if (!existing) throw notFound("Schedule not found.");
-    run("DELETE FROM scan_schedules WHERE id = ?", req.params.id);
-    recordAudit({
+    await run("DELETE FROM scan_schedules WHERE id = ?", req.params.id);
+    await recordAudit({
       tenantId: req.tenant!.id,
       actor: { id: req.user!.id, email: req.user!.email },
       action: "scan.schedule.deleted",
@@ -360,8 +360,8 @@ router.delete("/schedules/:id", requireAuth, requireTenant, requirePermission("s
 
 router.post("/schedules/:id/run", requireAuth, requireTenant, requirePermission("scans.manage"), async (req, res, next) => {
   try {
-    assertScheduledScans(req.tenant!.id);
-    const schedule = get<{
+    await assertScheduledScans(req.tenant!.id);
+    const schedule = await get<{
       id: string;
       brand_id: string;
       provider: DiscoveryProvider;
@@ -389,7 +389,7 @@ router.post("/schedules/:id/run", requireAuth, requireTenant, requirePermission(
       searchQueries: query.searchQueries,
       maxPages: query.maxPages,
     });
-    run(
+    await run(
       "UPDATE scan_schedules SET last_run_at = ?, next_run_at = ? WHERE id = ?",
       nowIso(),
       scheduleNext(schedule.cadence as "daily" | "weekly"),

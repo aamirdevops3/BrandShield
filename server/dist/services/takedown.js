@@ -50,12 +50,12 @@ const MATCH_SQL = `SELECT m.id, m.tenant_id, m.review_status, m.score, a.title A
  * Creates one takedown request per detection and marks the detection confirmed. Nothing is emailed here.
  * "auto" quietly skips detections that cannot be sent; "reviewer" reports why with an error.
  */
-function createTakedownRequests(input) {
+async function createTakedownRequests(input) {
     const strict = input.source === "reviewer";
     const result = { requestIds: [], skipped: 0 };
     const timestamp = (0, crypto_1.nowIso)();
     for (const matchId of [...new Set(input.matchIds)]) {
-        const match = (0, db_1.get)(MATCH_SQL, matchId, input.tenantId);
+        const match = await (0, db_1.get)(MATCH_SQL, matchId, input.tenantId);
         if (!match) {
             if (strict)
                 throw (0, errors_1.notFound)("Detection not found.");
@@ -68,20 +68,20 @@ function createTakedownRequests(input) {
             result.skipped += 1;
             continue;
         }
-        if ((0, db_1.get)("SELECT 1 FROM takedown_requests WHERE match_id = ?", match.id)) {
+        if (await (0, db_1.get)("SELECT 1 FROM takedown_requests WHERE match_id = ?", match.id)) {
             if (strict)
                 throw (0, errors_1.conflict)("A takedown request already exists for this detection.");
             result.skipped += 1;
             continue;
         }
         const requestId = (0, crypto_1.newId)("tdr");
-        (0, db_1.tx)(() => {
-            (0, db_1.run)(`INSERT INTO takedown_requests (id, tenant_id, brand_id, match_id, scan_id, found_url, domain, score, source,
+        await (0, db_1.tx)(async () => {
+            await (0, db_1.run)(`INSERT INTO takedown_requests (id, tenant_id, brand_id, match_id, scan_id, found_url, domain, score, source,
            status, recipient_email, created_by, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`, requestId, input.tenantId, match.brand_id, match.id, match.scan_id, match.found_url, match.domain, match.score, input.source, config_1.config.requestEmailTo || null, input.actor.id, timestamp, timestamp);
-            (0, db_1.run)("UPDATE matches SET review_status = 'confirmed', reviewed_by = ?, reviewed_at = ?, review_reason = ?, review_notes = ? WHERE id = ?", input.actor.id, timestamp, input.reason, input.notes ?? null, match.id);
+            await (0, db_1.run)("UPDATE matches SET review_status = 'confirmed', reviewed_by = ?, reviewed_at = ?, review_reason = ?, review_notes = ? WHERE id = ?", input.actor.id, timestamp, input.reason, input.notes ?? null, match.id);
         });
-        (0, audit_1.recordAudit)({
+        await (0, audit_1.recordAudit)({
             tenantId: input.tenantId,
             actor: input.actor,
             action: "takedown.request.created",
@@ -115,7 +115,7 @@ async function emailTakedownRequests(tenantId, requestIds, actor) {
     const ids = [...new Set(requestIds)];
     if (ids.length === 0)
         return { sent: 0, failed: 0, to };
-    const rows = (0, db_1.all)(`SELECT t.id, t.match_id, b.brand_name, a.title AS asset_title, t.found_url, t.domain, t.score, t.source, t.scan_id,
+    const rows = await (0, db_1.all)(`SELECT t.id, t.match_id, b.brand_name, a.title AS asset_title, t.found_url, t.domain, t.score, t.source, t.scan_id,
             t.created_at, sr.image_url, sr.image_object_key, sr.is_mock
      FROM takedown_requests t
      JOIN matches m ON m.id = t.match_id
@@ -126,12 +126,12 @@ async function emailTakedownRequests(tenantId, requestIds, actor) {
      ORDER BY t.score DESC`, tenantId, ...ids);
     if (rows.length === 0)
         return { sent: 0, failed: 0, to };
-    const markFailed = (message) => {
+    const markFailed = async (message) => {
         const now = (0, crypto_1.nowIso)();
         for (const row of rows) {
-            (0, db_1.run)("UPDATE takedown_requests SET status = 'email_failed', email_error = ?, recipient_email = ?, updated_at = ? WHERE id = ?", message.slice(0, 500), to || null, now, row.id);
+            await (0, db_1.run)("UPDATE takedown_requests SET status = 'email_failed', email_error = ?, recipient_email = ?, updated_at = ? WHERE id = ?", message.slice(0, 500), to || null, now, row.id);
         }
-        (0, audit_1.recordAudit)({
+        await (0, audit_1.recordAudit)({
             tenantId,
             actor,
             action: "takedown.email.failed",
@@ -197,9 +197,9 @@ async function emailTakedownRequests(tenantId, requestIds, actor) {
         });
         const now = (0, crypto_1.nowIso)();
         for (const row of rows) {
-            (0, db_1.run)("UPDATE takedown_requests SET status = 'emailed', emailed_at = ?, email_message_id = ?, email_error = NULL, recipient_email = ?, updated_at = ? WHERE id = ?", now, sent.messageId, sent.to, now, row.id);
+            await (0, db_1.run)("UPDATE takedown_requests SET status = 'emailed', emailed_at = ?, email_message_id = ?, email_error = NULL, recipient_email = ?, updated_at = ? WHERE id = ?", now, sent.messageId, sent.to, now, row.id);
         }
-        (0, audit_1.recordAudit)({
+        await (0, audit_1.recordAudit)({
             tenantId,
             actor,
             action: "takedown.email.sent",
@@ -215,7 +215,7 @@ async function emailTakedownRequests(tenantId, requestIds, actor) {
 }
 /** Best-effort evidence snapshots after the email has gone out; never delays or fails the email. */
 async function captureEvidenceInBackground(tenantId, requestIds, actor) {
-    const rows = (0, db_1.all)(`SELECT t.match_id, sr.is_mock FROM takedown_requests t
+    const rows = await (0, db_1.all)(`SELECT t.match_id, sr.is_mock FROM takedown_requests t
      JOIN matches m ON m.id = t.match_id JOIN scan_results sr ON sr.id = m.scan_result_id
      WHERE t.tenant_id = ? AND t.id IN (${requestIds.map(() => "?").join(",")})`, tenantId, ...requestIds);
     for (const row of rows) {
@@ -236,15 +236,15 @@ async function captureEvidenceInBackground(tenantId, requestIds, actor) {
  * Called after a scan completes: turns every new threshold-level detection from that scan into a takedown
  * request (status "pending"). Nothing is emailed here: a person must press Send email on the request.
  */
-function autoTakedownForScan(input) {
-    const candidates = (0, db_1.all)(`SELECT m.id, sr.found_url FROM matches m
+async function autoTakedownForScan(input) {
+    const candidates = await (0, db_1.all)(`SELECT m.id, sr.found_url FROM matches m
      JOIN scan_results sr ON sr.id = m.scan_result_id
      WHERE sr.scan_id = ? AND m.tenant_id = ? AND m.score >= ? AND m.review_status = 'pending' AND sr.is_mock = 0
        AND NOT EXISTS (SELECT 1 FROM takedown_requests t WHERE t.match_id = m.id)
      ORDER BY m.score DESC`, input.scanId, input.tenantId, exports.TAKEDOWN_MIN_SCORE);
     if (candidates.length === 0)
         return { created: 0, requestIds: [] };
-    const created = createTakedownRequests({
+    const created = await createTakedownRequests({
         tenantId: input.tenantId,
         actor: input.actor,
         matchIds: candidates.map((row) => row.id),
@@ -253,7 +253,7 @@ function autoTakedownForScan(input) {
     });
     if (created.requestIds.length === 0)
         return { created: 0, requestIds: [] };
-    (0, notifications_1.notifyRoles)(input.tenantId, {
+    await (0, notifications_1.notifyRoles)(input.tenantId, {
         type: "takedown.created",
         title: `${created.requestIds.length} takedown request${created.requestIds.length === 1 ? "" : "s"} created`,
         body: "Open Takedown requests and press Send email to send them.",
@@ -271,7 +271,7 @@ function autoTakedownForScan(input) {
 }
 /** The reviewer's explicit "send to takedown" decision for one detection: creates the request (not emailed yet). */
 async function sendMatchToTakedown(input) {
-    const created = createTakedownRequests({ ...input, matchIds: [input.matchId], source: "reviewer" });
+    const created = await createTakedownRequests({ ...input, matchIds: [input.matchId], source: "reviewer" });
     const requestId = created.requestIds[0];
     void captureEvidenceInBackground(input.tenantId, [requestId], input.actor).catch(() => undefined);
     void (0, takedownForm_1.submitTakedownForms)(input.tenantId, [requestId], input.actor).catch((error) => {
@@ -280,15 +280,15 @@ async function sendMatchToTakedown(input) {
     return { requestId };
 }
 /** Records the "do not send to takedown" decision. */
-function declineTakedown(input) {
-    const match = (0, db_1.get)("SELECT id, review_status, score FROM matches WHERE id = ? AND tenant_id = ?", input.matchId, input.tenantId);
+async function declineTakedown(input) {
+    const match = await (0, db_1.get)("SELECT id, review_status, score FROM matches WHERE id = ? AND tenant_id = ?", input.matchId, input.tenantId);
     if (!match)
         throw (0, errors_1.notFound)("Detection not found.");
-    if ((0, db_1.get)("SELECT 1 FROM takedown_requests WHERE match_id = ?", match.id)) {
+    if (await (0, db_1.get)("SELECT 1 FROM takedown_requests WHERE match_id = ?", match.id)) {
         throw (0, errors_1.conflict)("A takedown request was already created for this detection.");
     }
-    (0, db_1.run)("UPDATE matches SET review_status = 'false_positive', reviewed_by = ?, reviewed_at = ?, review_reason = ?, review_notes = ? WHERE id = ?", input.actor.id, (0, crypto_1.nowIso)(), input.reason, input.notes ?? null, match.id);
-    (0, audit_1.recordAudit)({
+    await (0, db_1.run)("UPDATE matches SET review_status = 'false_positive', reviewed_by = ?, reviewed_at = ?, review_reason = ?, review_notes = ? WHERE id = ?", input.actor.id, (0, crypto_1.nowIso)(), input.reason, input.notes ?? null, match.id);
+    await (0, audit_1.recordAudit)({
         tenantId: input.tenantId,
         actor: input.actor,
         action: "match.takedown_declined",

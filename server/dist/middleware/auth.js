@@ -12,8 +12,8 @@ const company_1 = require("../services/company");
 const permissions_1 = require("../lib/permissions");
 const errors_1 = require("../lib/errors");
 const auth_1 = require("../services/auth");
-function requireAuth(req, _res, next) {
-    const session = (0, auth_1.resolveSession)(req.cookies?.[config_1.COOKIE_NAME]);
+async function requireAuth(req, _res, next) {
+    const session = await (0, auth_1.resolveSession)(req.cookies?.[config_1.COOKIE_NAME]);
     if (!session)
         return next((0, errors_1.unauthorized)("Sign in required."));
     req.user = {
@@ -27,15 +27,15 @@ function requireAuth(req, _res, next) {
     };
     next();
 }
-function requireTenant(req, _res, next) {
+async function requireTenant(req, _res, next) {
     if (!req.user)
         return next((0, errors_1.unauthorized)());
     // Single-company mode always works against the one company workspace.
-    const tenantId = config_1.config.singleCompany ? (0, company_1.primaryTenantId)() : req.header(config_1.TENANT_HEADER);
+    const tenantId = config_1.config.singleCompany ? await (0, company_1.primaryTenantId)() : req.header(config_1.TENANT_HEADER);
     if (!tenantId) {
         return next((0, errors_1.unauthorized)("Select an organization (missing X-Tenant-Id header)."));
     }
-    const membership = (0, db_1.get)(`SELECT m.role, t.id AS tenant_id, t.name, t.slug, t.plan_id, p.name AS plan_name, t.status,
+    const membership = await (0, db_1.get)(`SELECT m.role, t.id AS tenant_id, t.name, t.slug, t.plan_id, p.name AS plan_name, t.status,
             t.trial_ends_at, t.settings_json
      FROM memberships m
      JOIN tenants t ON t.id = m.tenant_id
