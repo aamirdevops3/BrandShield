@@ -155,8 +155,8 @@ router.post(
       const ext = inspected.format === "jpeg" ? "jpg" : inspected.format;
       const objectKey = `tenants/${req.tenant!.id}/assets/${assetId}/v1.${ext}`;
       const thumbKey = `tenants/${req.tenant!.id}/assets/${assetId}/thumb-v1.webp`;
-      saveBuffer(objectKey, req.file.buffer);
-      saveBuffer(thumbKey, thumbnail);
+      await saveBuffer(objectKey, req.file.buffer);
+      await saveBuffer(thumbKey, thumbnail);
       const checksum = sha256(req.file.buffer);
       const timestamp = nowIso();
 
@@ -411,8 +411,8 @@ router.post(
       const ext = inspected.format === "jpeg" ? "jpg" : inspected.format;
       const objectKey = `tenants/${req.tenant!.id}/assets/${asset.id}/v${nextVersion}.${ext}`;
       const thumbKey = `tenants/${req.tenant!.id}/assets/${asset.id}/thumb-v${nextVersion}.webp`;
-      saveBuffer(objectKey, req.file.buffer);
-      saveBuffer(thumbKey, thumbnail);
+      await saveBuffer(objectKey, req.file.buffer);
+      await saveBuffer(thumbKey, thumbnail);
       const checksum = sha256(req.file.buffer);
       const timestamp = nowIso();
       tx(() => {

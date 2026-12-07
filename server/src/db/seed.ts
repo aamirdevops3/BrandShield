@@ -124,8 +124,8 @@ async function insertAsset(input: {
   const extension = "jpg";
   const objectKey = `tenants/${input.tenantId}/assets/${assetId}/v1.${extension}`;
   const thumbKey = `tenants/${input.tenantId}/assets/${assetId}/thumb-v1.webp`;
-  saveBuffer(objectKey, buffer);
-  saveBuffer(thumbKey, thumb);
+  await saveBuffer(objectKey, buffer);
+  await saveBuffer(thumbKey, thumb);
   const createdAt = input.createdAt ?? isoDaysAgo(9);
   const checksum = sha256(buffer);
   run(
@@ -198,7 +198,7 @@ async function makeAuthorizationDocument(tenantId: string, brandId: string, auth
   </svg>`;
   const buffer = await sharp(Buffer.from(svg)).png().toBuffer();
   const key = `tenants/${tenantId}/brands/${brandId}/documents/${docId}.png`;
-  saveBuffer(key, buffer);
+  await saveBuffer(key, buffer);
   run(
     `INSERT INTO documents (id, tenant_id, brand_id, authorization_id, title, doc_type, object_key, original_name,
        mime, size_bytes, checksum_sha256, created_by, created_at)

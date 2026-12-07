@@ -245,8 +245,8 @@ async function importOne(job: ImportJob, image: ShopifyImage, input: { tenantId:
   const ext = inspected.format === "jpeg" ? "jpg" : inspected.format;
   const objectKey = `tenants/${input.tenantId}/assets/${assetId}/v1.${ext}`;
   const thumbKey = `tenants/${input.tenantId}/assets/${assetId}/thumb-v1.webp`;
-  saveBuffer(objectKey, fetched.buffer);
-  saveBuffer(thumbKey, thumbnail);
+  await saveBuffer(objectKey, fetched.buffer);
+  await saveBuffer(thumbKey, thumbnail);
   const timestamp = nowIso();
   const description = [image.description, image.alt ? `Image: ${image.alt}` : "", `Source: ${image.pageUrl}`]
     .filter(Boolean)

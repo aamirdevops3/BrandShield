@@ -230,7 +230,8 @@ export async function emailTakedownRequests(
 
   const attachments: MailAttachment[] = [];
   let attachedBytes = 0;
-  const blocks = rows.map((row, index) => {
+  const blocks: string[] = [];
+  for (const [index, row] of rows.entries()) {
     const lines = [
       `${index + 1}. ${row.brand_name} — ${row.asset_title}`,
       `   Similarity:    ${Math.round(row.score)}%`,
@@ -244,10 +245,10 @@ export async function emailTakedownRequests(
     if (
       row.image_object_key &&
       attachments.length < MAX_ATTACHMENTS &&
-      fileExists(row.image_object_key)
+      (await fileExists(row.image_object_key))
     ) {
       try {
-        const buffer = readFile(row.image_object_key);
+        const buffer = await readFile(row.image_object_key);
         if (attachedBytes + buffer.length <= MAX_ATTACHMENT_BYTES) {
           const extension = extensionOf(row.image_object_key);
           attachments.push({
@@ -262,8 +263,8 @@ export async function emailTakedownRequests(
         // The image is a convenience; the URL above is the record.
       }
     }
-    return lines.join("\n");
-  });
+    blocks.push(lines.join("\n"));
+  }
 
   const text = [
     `BrandShield — ${rows.length} takedown request${rows.length === 1 ? "" : "s"}`,

@@ -1,13 +1,9 @@
 "use strict";
-var __importDefault = (this && this.__importDefault) || function (mod) {
-    return (mod && mod.__esModule) ? mod : { "default": mod };
-};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.assetsForScan = assetsForScan;
 exports.recoverInterruptedScans = recoverInterruptedScans;
 exports.createAndRunScan = createAndRunScan;
 exports.scheduleNext = scheduleNext;
-const node_fs_1 = __importDefault(require("node:fs"));
 const config_1 = require("../config");
 const db_1 = require("../db");
 const crypto_1 = require("../lib/crypto");
@@ -68,9 +64,9 @@ async function mockDiscovery(tenantId, scanId, assets) {
             const seed = assetIndex * 3 + v;
             const domain = MOCK_DOMAINS[(assetIndex + v) % MOCK_DOMAINS.length];
             const slug = `${(0, crypto_1.slugify)(asset.title)}-${suffixes[seed % suffixes.length]}`;
-            const buffer = await (0, images_1.makeVariant)(node_fs_1.default.readFileSync((0, storage_1.absolutePath)(asset.object_key)), seed);
+            const buffer = await (0, images_1.makeVariant)(await (0, storage_1.readFile)(asset.object_key), seed);
             const key = `tenants/${tenantId}/scans/${scanId}/mock-${asset.id}-${v}.jpg`;
-            (0, storage_1.saveBuffer)(key, buffer);
+            await (0, storage_1.saveBuffer)(key, buffer);
             const features = await (0, images_1.extractFeatures)(buffer);
             items.push({
                 foundUrl: `https://${domain}/p/${slug}-${seed + 1}`,
@@ -88,7 +84,7 @@ async function mockDiscovery(tenantId, scanId, assets) {
     if (assets.length > 0) {
         const buffer = await (0, images_1.generateAbstractImage)(scanId.split("").reduce((sum, char) => sum + char.charCodeAt(0), 0));
         const key = `tenants/${tenantId}/scans/${scanId}/mock-unrelated.jpg`;
-        (0, storage_1.saveBuffer)(key, buffer);
+        await (0, storage_1.saveBuffer)(key, buffer);
         const features = await (0, images_1.extractFeatures)(buffer);
         items.push({
             foundUrl: "https://unrelated-samples.example/gallery/abstract-study-1",
@@ -130,7 +126,7 @@ async function manualDiscovery(tenantId, scanId, pageUrl, imageUrl) {
     (0, usage_1.assertStorage)(tenantId, image.buffer.length);
     const extension = inspected.format === "jpeg" ? "jpg" : inspected.format;
     const key = `tenants/${tenantId}/scans/${scanId}/manual-source.${extension}`;
-    (0, storage_1.saveBuffer)(key, image.buffer);
+    await (0, storage_1.saveBuffer)(key, image.buffer);
     const finalPage = new URL(page.finalUrl);
     return [
         {
@@ -356,8 +352,8 @@ async function createAndRunScan(input) {
                model_version, review_status, created_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`, matchId, input.tenantId, resultId, asset.id, comparison.score, comparison.priority, JSON.stringify(comparison.signals), perceptual_1.MODEL_VERSION, (0, crypto_1.nowIso)());
                     matchCount += 1;
-                    // Detections are leads. Only results at the match threshold are stored; those not on social media become
-                    // takedown requests after the scan completes (see autoTakedownForScan below), the rest wait for review.
+                    // Detections are leads. Only results at the match threshold are stored; those become
+                    // takedown requests after the scan completes (see autoTakedownForScan below).
                     if (comparison.priority === "high" && highPriorityNotified < 3) {
                         (0, notifications_1.notifyHighPriorityDetection)(input.tenantId, brand.brand_name, matchId, comparison.score);
                         highPriorityNotified += 1;
@@ -408,8 +404,8 @@ async function createAndRunScan(input) {
                     : {}),
             },
         });
-        // Routing: a threshold match NOT on social media -> takedown request, emailed to your private mailbox straight away.
-        // A threshold match on social media stays in Detection Review. Demo (mock) detections are never emailed.
+        // Routing: a threshold match (any platform) -> takedown request, emailed to your private mailbox straight away.
+        // Demo (mock) detections are never emailed.
         // A failure here must not fail the completed scan.
         let takedown = null;
         if (input.provider !== "mock") {

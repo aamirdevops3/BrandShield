@@ -94,11 +94,11 @@ export async function captureEvidence(input: {
 
   if (match.is_mock) {
     let imageDataUri = "";
-    if (match.image_object_key && fileExists(match.image_object_key)) {
-      const imageBuffer = readFile(match.image_object_key);
+    if (match.image_object_key && (await fileExists(match.image_object_key))) {
+      const imageBuffer = await readFile(match.image_object_key);
       attachmentKey = `${baseKey}-attachment.jpg`;
       assertStorage(input.tenantId, imageBuffer.length);
-      saveBuffer(attachmentKey, imageBuffer);
+      await saveBuffer(attachmentKey, imageBuffer);
       attachmentChecksum = sha256(imageBuffer);
       imageDataUri = `data:image/jpeg;base64,${imageBuffer.toString("base64")}`;
     }
@@ -128,7 +128,7 @@ export async function captureEvidence(input: {
     };
     limitations =
       "MOCK: simulated snapshot, not a real internet capture. Suitable only for testing the workflow.";
-    saveBuffer(objectKey, Buffer.from(snapshotHtml, "utf8"));
+    await saveBuffer(objectKey, Buffer.from(snapshotHtml, "utf8"));
     checksum = sha256(snapshotHtml);
     assertStorage(input.tenantId, Buffer.byteLength(snapshotHtml));
   } else {
@@ -139,7 +139,7 @@ export async function captureEvidence(input: {
     httpStatus = page.status;
     snapshotHtml = page.buffer.toString("utf8");
     assertStorage(input.tenantId, page.buffer.length);
-    saveBuffer(objectKey, page.buffer);
+    await saveBuffer(objectKey, page.buffer);
     checksum = sha256(page.buffer);
     method = "http_fetch";
     metadata = {
@@ -162,7 +162,7 @@ export async function captureEvidence(input: {
         const extension = inspected.format === "jpeg" ? "jpg" : inspected.format;
         attachmentKey = `${baseKey}-attachment.${extension}`;
         assertStorage(input.tenantId, image.buffer.length);
-        saveBuffer(attachmentKey, image.buffer);
+        await saveBuffer(attachmentKey, image.buffer);
         attachmentChecksum = sha256(image.buffer);
         metadata.imageContentType = image.contentType;
         metadata.imageBytes = image.buffer.length;
@@ -225,9 +225,9 @@ export function getEvidence(tenantId: string, id: string): EvidenceRow {
   return row;
 }
 
-export function evidencePageHtml(row: EvidenceRow): string {
+export async function evidencePageHtml(row: EvidenceRow): Promise<string> {
   try {
-    return readFile(row.object_key).toString("utf8");
+    return (await readFile(row.object_key)).toString("utf8");
   } catch {
     throw new AppError(404, "not_found", "Evidence snapshot file is missing from storage.");
   }

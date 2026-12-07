@@ -9,6 +9,7 @@ exports.absolutePath = absolutePath;
 exports.saveBuffer = saveBuffer;
 exports.saveFile = saveFile;
 exports.readFile = readFile;
+exports.openFileStream = openFileStream;
 exports.fileExists = fileExists;
 exports.fileSize = fileSize;
 exports.removeFile = removeFile;
@@ -19,8 +20,11 @@ exports.signDownload = signDownload;
 exports.verifyDownload = verifyDownload;
 exports.contentTypeForKey = contentTypeForKey;
 const node_fs_1 = __importDefault(require("node:fs"));
+const node_stream_1 = require("node:stream");
+const blob_1 = require("@vercel/blob");
 const node_path_1 = __importDefault(require("node:path"));
 const config_1 = require("../config");
+const db_1 = require("../db");
 const errors_1 = require("../lib/errors");
 const crypto_1 = require("../lib/crypto");
 const KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9/_.-]*$/;
@@ -38,26 +42,66 @@ function absolutePath(key) {
     assertSafeKey(key);
     return node_path_1.default.join(storageRoot(), key);
 }
-function saveBuffer(key, data) {
+/* Objects live in Vercel Blob (private store) when BLOB_READ_WRITE_TOKEN is set, otherwise on local disk. */
+function useBlob() {
+    return Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+}
+async function saveBuffer(key, data) {
+    assertSafeKey(key);
+    if (useBlob()) {
+        await (0, blob_1.put)(key, data, { access: "private", addRandomSuffix: false, allowOverwrite: true, contentType: contentTypeForKey(key) });
+        return;
+    }
     const target = absolutePath(key);
     node_fs_1.default.mkdirSync(node_path_1.default.dirname(target), { recursive: true });
     node_fs_1.default.writeFileSync(target, data, { mode: 0o600 });
 }
-function saveFile(key, sourcePath) {
-    const target = absolutePath(key);
-    node_fs_1.default.mkdirSync(node_path_1.default.dirname(target), { recursive: true });
-    node_fs_1.default.copyFileSync(sourcePath, target);
-    node_fs_1.default.chmodSync(target, 0o600);
+async function saveFile(key, sourcePath) {
+    await saveBuffer(key, node_fs_1.default.readFileSync(sourcePath));
 }
-function readFile(key) {
+async function readFile(key) {
+    assertSafeKey(key);
     try {
+        if (useBlob()) {
+            const result = await (0, blob_1.get)(key, { access: "private" });
+            if (!result || result.statusCode !== 200)
+                throw new Error("missing");
+            return Buffer.from(await new Response(result.stream).arrayBuffer());
+        }
         return node_fs_1.default.readFileSync(absolutePath(key));
     }
     catch {
         throw (0, errors_1.notFound)("File not found.");
     }
 }
-function fileExists(key) {
+/** Streams an object to a response. Returns false when the object does not exist. */
+async function openFileStream(key) {
+    assertSafeKey(key);
+    if (useBlob()) {
+        try {
+            const result = await (0, blob_1.get)(key, { access: "private" });
+            if (!result || result.statusCode !== 200)
+                return null;
+            return node_stream_1.Readable.fromWeb(result.stream);
+        }
+        catch {
+            return null;
+        }
+    }
+    const target = absolutePath(key);
+    return node_fs_1.default.existsSync(target) ? node_fs_1.default.createReadStream(target) : null;
+}
+async function fileExists(key) {
+    assertSafeKey(key);
+    if (useBlob()) {
+        try {
+            await (0, blob_1.head)(key);
+            return true;
+        }
+        catch {
+            return false;
+        }
+    }
     try {
         return node_fs_1.default.statSync(absolutePath(key)).isFile();
     }
@@ -65,7 +109,16 @@ function fileExists(key) {
         return false;
     }
 }
-function fileSize(key) {
+async function fileSize(key) {
+    assertSafeKey(key);
+    if (useBlob()) {
+        try {
+            return (await (0, blob_1.head)(key)).size;
+        }
+        catch {
+            return 0;
+        }
+    }
     try {
         return node_fs_1.default.statSync(absolutePath(key)).size;
     }
@@ -73,9 +126,13 @@ function fileSize(key) {
         return 0;
     }
 }
-function removeFile(key) {
+async function removeFile(key) {
+    assertSafeKey(key);
     try {
-        node_fs_1.default.unlinkSync(absolutePath(key));
+        if (useBlob())
+            await (0, blob_1.del)(key);
+        else
+            node_fs_1.default.unlinkSync(absolutePath(key));
     }
     catch {
         /* best effort */
@@ -88,6 +145,13 @@ function keyBelongsToTenant(key, tenantId) {
     return key.startsWith(tenantKeyPrefix(tenantId));
 }
 function tenantStorageBytes(tenantId) {
+    if (useBlob()) {
+        // Object listing is a network call per request, so the quota is estimated from the sizes recorded in the database
+        // (asset versions + documents). Thumbnails and evidence snapshots are not counted in Blob mode.
+        const versions = (0, db_1.get)("SELECT COALESCE(SUM(size_bytes),0) AS total FROM asset_versions WHERE tenant_id = ?", tenantId)?.total ?? 0;
+        const documents = (0, db_1.get)("SELECT COALESCE(SUM(size_bytes),0) AS total FROM documents WHERE tenant_id = ?", tenantId)?.total ?? 0;
+        return versions + documents;
+    }
     const root = absolutePath(`tenants/${tenantId}`);
     let total = 0;
     const walk = (directory) => {

@@ -238,7 +238,7 @@ router.get("/export.pdf", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.r
             ],
         });
         const key = `tenants/${req.tenant.id}/reports/report-${Date.now()}.pdf`;
-        (0, storage_1.saveBuffer)(key, buffer);
+        await (0, storage_1.saveBuffer)(key, buffer);
         const token = (0, storage_1.signDownload)(key, req.tenant.id, req.user.id, 600, "brandshield-report.pdf");
         (0, audit_1.recordAudit)({
             tenantId: req.tenant.id,

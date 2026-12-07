@@ -323,9 +323,9 @@ router.post(
       const ext = mime === "application/pdf" ? "pdf" : mime.split("/")[1];
       const objectKey = `tenants/${req.tenant!.id}/brands/${brand.id}/documents/${id}.${ext}`;
       assertStorage(req.tenant!.id, req.file.buffer.length);
-      saveBuffer(objectKey, req.file.buffer);
+      await saveBuffer(objectKey, req.file.buffer);
       const checksum = sha256(req.file.buffer);
-      const size = fileSize(objectKey);
+      const size = await fileSize(objectKey);
       run(
         `INSERT INTO documents (id, tenant_id, brand_id, authorization_id, title, doc_type, object_key,
            original_name, mime, size_bytes, checksum_sha256, created_by, created_at)

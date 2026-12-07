@@ -5,7 +5,6 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.publicRouter = void 0;
 const express_1 = require("express");
-const node_fs_1 = __importDefault(require("node:fs"));
 const node_path_1 = __importDefault(require("node:path"));
 const zod_1 = require("zod");
 const db_1 = require("../db");
@@ -23,7 +22,7 @@ const router = (0, express_1.Router)();
  * storage key and membership is checked before any bytes are served. Tenant
  * images can therefore be used in <img> tags without leaking cross-tenant data.
  */
-router.get("/view", (req, res, next) => {
+router.get("/view", async (req, res, next) => {
     try {
         const session = (0, auth_1.resolveSession)(req.cookies?.[config_1.COOKIE_NAME]);
         if (!session)
@@ -35,8 +34,8 @@ router.get("/view", (req, res, next) => {
         const membership = (0, db_1.get)("SELECT id FROM memberships WHERE tenant_id = ? AND user_id = ? AND status = 'active'", tenantId, session.id);
         if (!membership)
             throw (0, errors_1.notFound)("File not found.");
-        const filePath = (0, storage_1.absolutePath)(key);
-        if (!node_fs_1.default.existsSync(filePath))
+        const stream = await (0, storage_1.openFileStream)(key);
+        if (!stream)
             throw (0, errors_1.notFound)("File not found.");
         const ext = node_path_1.default.extname(key).toLowerCase();
         const wantsDownload = req.query.download === "1";
@@ -51,18 +50,18 @@ router.get("/view", (req, res, next) => {
         }
         res.setHeader("X-Content-Type-Options", "nosniff");
         res.setHeader("Cache-Control", "private, max-age=300");
-        node_fs_1.default.createReadStream(filePath).pipe(res);
+        stream.pipe(res);
     }
     catch (error) {
         next(error);
     }
 });
-router.get("/download", (req, res, next) => {
+router.get("/download", async (req, res, next) => {
     try {
         const token = String(req.query.token ?? "");
         const payload = (0, storage_1.verifyDownload)(token);
-        const filePath = (0, storage_1.absolutePath)(payload.key);
-        if (!node_fs_1.default.existsSync(filePath))
+        const stream = await (0, storage_1.openFileStream)(payload.key);
+        if (!stream)
             throw (0, errors_1.notFound)("File not found.");
         const filename = (payload.filename ?? node_path_1.default.basename(payload.key)).replace(/["\r\n]/g, "");
         res.setHeader("Content-Type", (0, storage_1.contentTypeForKey)(payload.key));
@@ -78,7 +77,7 @@ router.get("/download", (req, res, next) => {
             metadata: { filename },
             ip: req.ip ?? null,
         });
-        node_fs_1.default.createReadStream(filePath).pipe(res);
+        stream.pipe(res);
     }
     catch (error) {
         next(error);
@@ -120,16 +119,16 @@ exports.publicRouter.post("/abuse-reports", abuseLimiter, (req, res, next) => {
  * Short-lived signed link so an external visual-search provider (SerpApi Google
  * Lens) can fetch a protected asset image. The signed token is the credential.
  */
-exports.publicRouter.get("/asset/:token", (req, res, next) => {
+exports.publicRouter.get("/asset/:token", async (req, res, next) => {
     try {
         const payload = (0, storage_1.verifyDownload)(String(req.params.token ?? "").replace(/\.(jpe?g|png|webp)$/i, ""));
-        const filePath = (0, storage_1.absolutePath)(payload.key);
-        if (!node_fs_1.default.existsSync(filePath))
+        const stream = await (0, storage_1.openFileStream)(payload.key);
+        if (!stream)
             throw (0, errors_1.notFound)("File not found.");
         res.setHeader("Content-Type", (0, storage_1.contentTypeForKey)(payload.key));
         res.setHeader("X-Content-Type-Options", "nosniff");
         res.setHeader("Cache-Control", "private, no-store");
-        node_fs_1.default.createReadStream(filePath).pipe(res);
+        stream.pipe(res);
     }
     catch (error) {
         next(error);

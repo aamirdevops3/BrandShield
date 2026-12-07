@@ -1,6 +1,9 @@
 import fs from "node:fs";
+import { Readable } from "node:stream";
+import { put as blobPut, get as blobGet, head as blobHead, del as blobDel } from "@vercel/blob";
 import path from "node:path";
 import { config } from "../config";
+import { get } from "../db";
 import { AppError, badRequest, notFound } from "../lib/errors";
 import { hmac, safeEqual } from "../lib/crypto";
 
@@ -23,28 +26,66 @@ export function absolutePath(key: string): string {
   return path.join(storageRoot(), key);
 }
 
-export function saveBuffer(key: string, data: Buffer): void {
+/* Objects live in Vercel Blob (private store) when BLOB_READ_WRITE_TOKEN is set, otherwise on local disk. */
+function useBlob(): boolean {
+  return Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+}
+
+export async function saveBuffer(key: string, data: Buffer): Promise<void> {
+  assertSafeKey(key);
+  if (useBlob()) {
+    await blobPut(key, data, { access: "private", addRandomSuffix: false, allowOverwrite: true, contentType: contentTypeForKey(key) });
+    return;
+  }
   const target = absolutePath(key);
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, data, { mode: 0o600 });
 }
 
-export function saveFile(key: string, sourcePath: string): void {
-  const target = absolutePath(key);
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.copyFileSync(sourcePath, target);
-  fs.chmodSync(target, 0o600);
+export async function saveFile(key: string, sourcePath: string): Promise<void> {
+  await saveBuffer(key, fs.readFileSync(sourcePath));
 }
 
-export function readFile(key: string): Buffer {
+export async function readFile(key: string): Promise<Buffer> {
+  assertSafeKey(key);
   try {
+    if (useBlob()) {
+      const result = await blobGet(key, { access: "private" });
+      if (!result || result.statusCode !== 200) throw new Error("missing");
+      return Buffer.from(await new Response(result.stream).arrayBuffer());
+    }
     return fs.readFileSync(absolutePath(key));
   } catch {
     throw notFound("File not found.");
   }
 }
 
-export function fileExists(key: string): boolean {
+/** Streams an object to a response. Returns false when the object does not exist. */
+export async function openFileStream(key: string): Promise<Readable | null> {
+  assertSafeKey(key);
+  if (useBlob()) {
+    try {
+      const result = await blobGet(key, { access: "private" });
+      if (!result || result.statusCode !== 200) return null;
+      return Readable.fromWeb(result.stream as unknown as import("node:stream/web").ReadableStream);
+    } catch {
+      return null;
+    }
+  }
+  const target = absolutePath(key);
+  return fs.existsSync(target) ? fs.createReadStream(target) : null;
+}
+
+export async function fileExists(key: string): Promise<boolean> {
+  assertSafeKey(key);
+  if (useBlob()) {
+    try {
+      await blobHead(key);
+      return true;
+    } catch {
+      return false;
+    }
+  }
   try {
     return fs.statSync(absolutePath(key)).isFile();
   } catch {
@@ -52,7 +93,15 @@ export function fileExists(key: string): boolean {
   }
 }
 
-export function fileSize(key: string): number {
+export async function fileSize(key: string): Promise<number> {
+  assertSafeKey(key);
+  if (useBlob()) {
+    try {
+      return (await blobHead(key)).size;
+    } catch {
+      return 0;
+    }
+  }
   try {
     return fs.statSync(absolutePath(key)).size;
   } catch {
@@ -60,9 +109,11 @@ export function fileSize(key: string): number {
   }
 }
 
-export function removeFile(key: string): void {
+export async function removeFile(key: string): Promise<void> {
+  assertSafeKey(key);
   try {
-    fs.unlinkSync(absolutePath(key));
+    if (useBlob()) await blobDel(key);
+    else fs.unlinkSync(absolutePath(key));
   } catch {
     /* best effort */
   }
@@ -77,6 +128,13 @@ export function keyBelongsToTenant(key: string, tenantId: string): boolean {
 }
 
 export function tenantStorageBytes(tenantId: string): number {
+  if (useBlob()) {
+    // Object listing is a network call per request, so the quota is estimated from the sizes recorded in the database
+    // (asset versions + documents). Thumbnails and evidence snapshots are not counted in Blob mode.
+    const versions = get<{ total: number }>("SELECT COALESCE(SUM(size_bytes),0) AS total FROM asset_versions WHERE tenant_id = ?", tenantId)?.total ?? 0;
+    const documents = get<{ total: number }>("SELECT COALESCE(SUM(size_bytes),0) AS total FROM documents WHERE tenant_id = ?", tenantId)?.total ?? 0;
+    return versions + documents;
+  }
   const root = absolutePath(`tenants/${tenantId}`);
   let total = 0;
   const walk = (directory: string): void => {

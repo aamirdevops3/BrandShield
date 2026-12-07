@@ -57,8 +57,8 @@ async function insertAsset(input) {
     const extension = "jpg";
     const objectKey = `tenants/${input.tenantId}/assets/${assetId}/v1.${extension}`;
     const thumbKey = `tenants/${input.tenantId}/assets/${assetId}/thumb-v1.webp`;
-    (0, storage_1.saveBuffer)(objectKey, buffer);
-    (0, storage_1.saveBuffer)(thumbKey, thumb);
+    await (0, storage_1.saveBuffer)(objectKey, buffer);
+    await (0, storage_1.saveBuffer)(thumbKey, thumb);
     const createdAt = input.createdAt ?? isoDaysAgo(9);
     const checksum = (0, crypto_1.sha256)(buffer);
     (0, index_1.run)(`INSERT INTO assets (id, tenant_id, brand_id, asset_type, title, sku, collection, season, description, rights_notes,
@@ -97,7 +97,7 @@ async function makeAuthorizationDocument(tenantId, brandId, authorizationId, use
   </svg>`;
     const buffer = await (0, sharp_1.default)(Buffer.from(svg)).png().toBuffer();
     const key = `tenants/${tenantId}/brands/${brandId}/documents/${docId}.png`;
-    (0, storage_1.saveBuffer)(key, buffer);
+    await (0, storage_1.saveBuffer)(key, buffer);
     (0, index_1.run)(`INSERT INTO documents (id, tenant_id, brand_id, authorization_id, title, doc_type, object_key, original_name,
        mime, size_bytes, checksum_sha256, created_by, created_at)
      VALUES (?, ?, ?, ?, ?, 'authorization_letter', ?, ?, 'image/png', ?, ?, ?, ?)`, docId, tenantId, brandId, authorizationId, "Demo authority letter (generated)", key, "demo-authority-letter.png", buffer.length, (0, crypto_1.sha256)(buffer), userId, isoDaysAgo(9));

@@ -45,11 +45,11 @@ async function captureEvidence(input) {
     let snapshotHtml;
     if (match.is_mock) {
         let imageDataUri = "";
-        if (match.image_object_key && (0, storage_1.fileExists)(match.image_object_key)) {
-            const imageBuffer = (0, storage_1.readFile)(match.image_object_key);
+        if (match.image_object_key && (await (0, storage_1.fileExists)(match.image_object_key))) {
+            const imageBuffer = await (0, storage_1.readFile)(match.image_object_key);
             attachmentKey = `${baseKey}-attachment.jpg`;
             (0, usage_1.assertStorage)(input.tenantId, imageBuffer.length);
-            (0, storage_1.saveBuffer)(attachmentKey, imageBuffer);
+            await (0, storage_1.saveBuffer)(attachmentKey, imageBuffer);
             attachmentChecksum = (0, crypto_1.sha256)(imageBuffer);
             imageDataUri = `data:image/jpeg;base64,${imageBuffer.toString("base64")}`;
         }
@@ -79,7 +79,7 @@ async function captureEvidence(input) {
         };
         limitations =
             "MOCK: simulated snapshot, not a real internet capture. Suitable only for testing the workflow.";
-        (0, storage_1.saveBuffer)(objectKey, Buffer.from(snapshotHtml, "utf8"));
+        await (0, storage_1.saveBuffer)(objectKey, Buffer.from(snapshotHtml, "utf8"));
         checksum = (0, crypto_1.sha256)(snapshotHtml);
         (0, usage_1.assertStorage)(input.tenantId, Buffer.byteLength(snapshotHtml));
     }
@@ -91,7 +91,7 @@ async function captureEvidence(input) {
         httpStatus = page.status;
         snapshotHtml = page.buffer.toString("utf8");
         (0, usage_1.assertStorage)(input.tenantId, page.buffer.length);
-        (0, storage_1.saveBuffer)(objectKey, page.buffer);
+        await (0, storage_1.saveBuffer)(objectKey, page.buffer);
         checksum = (0, crypto_1.sha256)(page.buffer);
         method = "http_fetch";
         metadata = {
@@ -113,7 +113,7 @@ async function captureEvidence(input) {
                 const extension = inspected.format === "jpeg" ? "jpg" : inspected.format;
                 attachmentKey = `${baseKey}-attachment.${extension}`;
                 (0, usage_1.assertStorage)(input.tenantId, image.buffer.length);
-                (0, storage_1.saveBuffer)(attachmentKey, image.buffer);
+                await (0, storage_1.saveBuffer)(attachmentKey, image.buffer);
                 attachmentChecksum = (0, crypto_1.sha256)(image.buffer);
                 metadata.imageContentType = image.contentType;
                 metadata.imageBytes = image.buffer.length;
@@ -150,9 +150,9 @@ function getEvidence(tenantId, id) {
         throw (0, errors_1.notFound)("Evidence item not found.");
     return row;
 }
-function evidencePageHtml(row) {
+async function evidencePageHtml(row) {
     try {
-        return (0, storage_1.readFile)(row.object_key).toString("utf8");
+        return (await (0, storage_1.readFile)(row.object_key)).toString("utf8");
     }
     catch {
         throw new errors_1.AppError(404, "not_found", "Evidence snapshot file is missing from storage.");

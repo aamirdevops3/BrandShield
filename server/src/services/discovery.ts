@@ -13,7 +13,7 @@ import {
 } from "../lib/perceptual";
 import type { TenantSettings } from "../types";
 import { inspectImage, extractFeatures, makeVariant, generateAbstractImage } from "./images";
-import { absolutePath, saveBuffer } from "./storage";
+import { readFile, saveBuffer } from "./storage";
 import { assertScanCredits, assertStorage, recordUsage, scanCostForAssetCount } from "./usage";
 import { notifyHighPriorityDetection } from "./notifications";
 import { recordAudit } from "./audit";
@@ -122,9 +122,9 @@ async function mockDiscovery(
       const seed = assetIndex * 3 + v;
       const domain = MOCK_DOMAINS[(assetIndex + v) % MOCK_DOMAINS.length];
       const slug = `${slugify(asset.title)}-${suffixes[seed % suffixes.length]}`;
-      const buffer = await makeVariant(fs.readFileSync(absolutePath(asset.object_key)), seed);
+      const buffer = await makeVariant(await readFile(asset.object_key), seed);
       const key = `tenants/${tenantId}/scans/${scanId}/mock-${asset.id}-${v}.jpg`;
-      saveBuffer(key, buffer);
+      await saveBuffer(key, buffer);
       const features = await extractFeatures(buffer);
       items.push({
         foundUrl: `https://${domain}/p/${slug}-${seed + 1}`,
@@ -143,7 +143,7 @@ async function mockDiscovery(
   if (assets.length > 0) {
     const buffer = await generateAbstractImage(scanId.split("").reduce((sum, char) => sum + char.charCodeAt(0), 0));
     const key = `tenants/${tenantId}/scans/${scanId}/mock-unrelated.jpg`;
-    saveBuffer(key, buffer);
+    await saveBuffer(key, buffer);
     const features = await extractFeatures(buffer);
     items.push({
       foundUrl: "https://unrelated-samples.example/gallery/abstract-study-1",
@@ -191,7 +191,7 @@ async function manualDiscovery(
   assertStorage(tenantId, image.buffer.length);
   const extension = inspected.format === "jpeg" ? "jpg" : inspected.format;
   const key = `tenants/${tenantId}/scans/${scanId}/manual-source.${extension}`;
-  saveBuffer(key, image.buffer);
+  await saveBuffer(key, image.buffer);
   const finalPage = new URL(page.finalUrl);
   return [
     {

@@ -852,7 +852,7 @@ async function discoverViaLens(input) {
                 const inspected = await (0, images_1.inspectImage)(image.buffer);
                 const features = await (0, images_1.extractFeatures)(image.buffer);
                 const key = `tenants/${input.tenantId}/scans/${input.scanId}/lens-${(0, crypto_1.sha256)(image.buffer).slice(0, 20)}.webp`;
-                (0, storage_1.saveBuffer)(key, await (0, images_1.makeWebCopy)(image.buffer));
+                await (0, storage_1.saveBuffer)(key, await (0, images_1.makeWebCopy)(image.buffer));
                 return {
                     foundUrl: foundUrl.toString(),
                     domain: foundUrl.hostname,
@@ -1035,7 +1035,7 @@ async function processPage(input) {
             },
         };
     }
-    (0, storage_1.saveBuffer)(evaluation.chosen.key, evaluation.chosen.buffer);
+    await (0, storage_1.saveBuffer)(evaluation.chosen.key, evaluation.chosen.buffer);
     const domain = new URL(page.finalUrl).hostname;
     const item = {
         foundUrl: page.finalUrl,

@@ -219,9 +219,9 @@ router.post("/:id/documents", auth_1.requireAuth, auth_1.requireTenant, (0, auth
         const ext = mime === "application/pdf" ? "pdf" : mime.split("/")[1];
         const objectKey = `tenants/${req.tenant.id}/brands/${brand.id}/documents/${id}.${ext}`;
         (0, usage_1.assertStorage)(req.tenant.id, req.file.buffer.length);
-        (0, storage_1.saveBuffer)(objectKey, req.file.buffer);
+        await (0, storage_1.saveBuffer)(objectKey, req.file.buffer);
         const checksum = (0, crypto_1.sha256)(req.file.buffer);
-        const size = (0, storage_1.fileSize)(objectKey);
+        const size = await (0, storage_1.fileSize)(objectKey);
         (0, db_1.run)(`INSERT INTO documents (id, tenant_id, brand_id, authorization_id, title, doc_type, object_key,
            original_name, mime, size_bytes, checksum_sha256, created_by, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, req.tenant.id, String(brand.id), authorizationId, title.slice(0, 200), docType, objectKey, req.file.originalname.slice(0, 200), mime, size, checksum, req.user.id, (0, crypto_1.nowIso)());

@@ -315,7 +315,7 @@ router.get("/export.pdf", requireAuth, requireTenant, requirePermission("reports
       ],
     });
     const key = `tenants/${req.tenant!.id}/reports/report-${Date.now()}.pdf`;
-    saveBuffer(key, buffer);
+    await saveBuffer(key, buffer);
     const token = signDownload(key, req.tenant!.id, req.user!.id, 600, "brandshield-report.pdf");
     recordAudit({
       tenantId: req.tenant!.id,

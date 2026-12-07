@@ -1,5 +1,4 @@
 import { Router } from "express";
-import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { all, get, run } from "../db";
@@ -8,7 +7,7 @@ import { newId, nowIso } from "../lib/crypto";
 import { forbidden, notFound, badRequest, unauthorized } from "../lib/errors";
 import { parse } from "../middleware/http";
 import { resolveSession } from "../services/auth";
-import { absolutePath, contentTypeForKey, verifyDownload } from "../services/storage";
+import { contentTypeForKey, openFileStream, verifyDownload } from "../services/storage";
 import { recordAudit } from "../services/audit";
 import { rateLimit } from "express-rate-limit";
 
@@ -19,7 +18,7 @@ const router = Router();
  * storage key and membership is checked before any bytes are served. Tenant
  * images can therefore be used in <img> tags without leaking cross-tenant data.
  */
-router.get("/view", (req, res, next) => {
+router.get("/view", async (req, res, next) => {
   try {
     const session = resolveSession(req.cookies?.[COOKIE_NAME] as string | undefined);
     if (!session) throw unauthorized("Sign in to view this file.");
@@ -32,8 +31,8 @@ router.get("/view", (req, res, next) => {
       session.id,
     );
     if (!membership) throw notFound("File not found.");
-    const filePath = absolutePath(key);
-    if (!fs.existsSync(filePath)) throw notFound("File not found.");
+    const stream = await openFileStream(key);
+    if (!stream) throw notFound("File not found.");
     const ext = path.extname(key).toLowerCase();
     const wantsDownload = req.query.download === "1";
     if (ext === ".html") {
@@ -46,18 +45,18 @@ router.get("/view", (req, res, next) => {
     }
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Cache-Control", "private, max-age=300");
-    fs.createReadStream(filePath).pipe(res);
+    stream.pipe(res);
   } catch (error) {
     next(error);
   }
 });
 
-router.get("/download", (req, res, next) => {
+router.get("/download", async (req, res, next) => {
   try {
     const token = String(req.query.token ?? "");
     const payload = verifyDownload(token);
-    const filePath = absolutePath(payload.key);
-    if (!fs.existsSync(filePath)) throw notFound("File not found.");
+    const stream = await openFileStream(payload.key);
+    if (!stream) throw notFound("File not found.");
     const filename = (payload.filename ?? path.basename(payload.key)).replace(/["\r\n]/g, "");
     res.setHeader("Content-Type", contentTypeForKey(payload.key));
     res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
@@ -72,7 +71,7 @@ router.get("/download", (req, res, next) => {
       metadata: { filename },
       ip: req.ip ?? null,
     });
-    fs.createReadStream(filePath).pipe(res);
+    stream.pipe(res);
   } catch (error) {
     next(error);
   }
@@ -129,15 +128,15 @@ publicRouter.post("/abuse-reports", abuseLimiter, (req, res, next) => {
  * Short-lived signed link so an external visual-search provider (SerpApi Google
  * Lens) can fetch a protected asset image. The signed token is the credential.
  */
-publicRouter.get("/asset/:token", (req, res, next) => {
+publicRouter.get("/asset/:token", async (req, res, next) => {
   try {
     const payload = verifyDownload(String(req.params.token ?? "").replace(/\.(jpe?g|png|webp)$/i, ""));
-    const filePath = absolutePath(payload.key);
-    if (!fs.existsSync(filePath)) throw notFound("File not found.");
+    const stream = await openFileStream(payload.key);
+    if (!stream) throw notFound("File not found.");
     res.setHeader("Content-Type", contentTypeForKey(payload.key));
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Cache-Control", "private, no-store");
-    fs.createReadStream(filePath).pipe(res);
+    stream.pipe(res);
   } catch (error) {
     next(error);
   }

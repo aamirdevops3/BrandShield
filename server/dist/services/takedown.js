@@ -13,7 +13,6 @@ const config_1 = require("../config");
 const crypto_1 = require("../lib/crypto");
 const errors_1 = require("../lib/errors");
 const searchEngines_1 = require("../lib/searchEngines");
-const social_1 = require("../lib/social");
 const audit_1 = require("./audit");
 const evidence_1 = require("./evidence");
 const mailer_1 = require("./mailer");
@@ -22,20 +21,19 @@ const storage_1 = require("./storage");
 const takedownForm_1 = require("./takedownForm");
 /** One rule for everything: only detections at or above MATCH_MIN_SCORE (default 100%) are kept at all. */
 exports.MATCH_MIN_SCORE = config_1.config.matchMinScore;
-/** A non-social detection at the threshold is turned into a takedown request automatically. */
+/** A detection at the threshold is turned into a takedown request automatically. */
 exports.TAKEDOWN_MIN_SCORE = exports.MATCH_MIN_SCORE;
 /** Detections at the threshold are kept for human review. Anything lower is not kept at all. */
 exports.REVIEW_MIN_SCORE = exports.MATCH_MIN_SCORE;
 /**
  * The single routing rule for a scan result:
- *  - at the match threshold and NOT on social media -> takedown request (pending; emailed only when a person presses Send email)
- *  - at the match threshold on social media -> Detection Review (a person decides)
+ *  - at the match threshold, on any platform (social media included) -> takedown request (pending; emailed only when a person presses Send email)
  *  - below the threshold -> dropped
  */
 function routeForMatch(score, foundUrl) {
     if ((0, searchEngines_1.isSearchEngine)(foundUrl))
         return "drop"; // a search-engine page is not a store selling the product
-    if (score >= exports.TAKEDOWN_MIN_SCORE && !(0, social_1.isSocialMedia)(foundUrl))
+    if (score >= exports.TAKEDOWN_MIN_SCORE)
         return "takedown";
     if (score >= exports.REVIEW_MIN_SCORE)
         return "review";
@@ -147,7 +145,8 @@ async function emailTakedownRequests(tenantId, requestIds, actor) {
         return markFailed((0, mailer_1.mailerSetupHint)());
     const attachments = [];
     let attachedBytes = 0;
-    const blocks = rows.map((row, index) => {
+    const blocks = [];
+    for (const [index, row] of rows.entries()) {
         const lines = [
             `${index + 1}. ${row.brand_name} — ${row.asset_title}`,
             `   Similarity:    ${Math.round(row.score)}%`,
@@ -156,15 +155,15 @@ async function emailTakedownRequests(tenantId, requestIds, actor) {
         ];
         if (row.image_url)
             lines.push(`   Found image:   ${row.image_url}`);
-        lines.push(`   Detected:      ${row.created_at}${row.source === "reviewer" ? "  (sent by a reviewer)" : `  (automatic, ${exports.TAKEDOWN_MIN_SCORE}% match and not social media)`}`);
+        lines.push(`   Detected:      ${row.created_at}${row.source === "reviewer" ? "  (sent by a reviewer)" : `  (automatic, ${exports.TAKEDOWN_MIN_SCORE}% match)`}`);
         if (row.is_mock)
             lines.push("   NOTE: this is a MOCK/demo detection, not a real internet find.");
         lines.push(`   Open in app:   ${config_1.config.appOrigin}/requests/${row.id}`);
         if (row.image_object_key &&
             attachments.length < MAX_ATTACHMENTS &&
-            (0, storage_1.fileExists)(row.image_object_key)) {
+            (await (0, storage_1.fileExists)(row.image_object_key))) {
             try {
-                const buffer = (0, storage_1.readFile)(row.image_object_key);
+                const buffer = await (0, storage_1.readFile)(row.image_object_key);
                 if (attachedBytes + buffer.length <= MAX_ATTACHMENT_BYTES) {
                     const extension = extensionOf(row.image_object_key);
                     attachments.push({
@@ -180,8 +179,8 @@ async function emailTakedownRequests(tenantId, requestIds, actor) {
                 // The image is a convenience; the URL above is the record.
             }
         }
-        return lines.join("\n");
-    });
+        blocks.push(lines.join("\n"));
+    }
     const text = [
         `BrandShield — ${rows.length} takedown request${rows.length === 1 ? "" : "s"}`,
         "",
@@ -234,16 +233,15 @@ async function captureEvidenceInBackground(tenantId, requestIds, actor) {
     }
 }
 /**
- * Called after a scan completes: turns every new threshold-level non-social detection from that scan into a takedown
+ * Called after a scan completes: turns every new threshold-level detection from that scan into a takedown
  * request (status "pending"). Nothing is emailed here: a person must press Send email on the request.
- * Detections on social media are left for Detection Review.
  */
 function autoTakedownForScan(input) {
     const candidates = (0, db_1.all)(`SELECT m.id, sr.found_url FROM matches m
      JOIN scan_results sr ON sr.id = m.scan_result_id
      WHERE sr.scan_id = ? AND m.tenant_id = ? AND m.score >= ? AND m.review_status = 'pending' AND sr.is_mock = 0
        AND NOT EXISTS (SELECT 1 FROM takedown_requests t WHERE t.match_id = m.id)
-     ORDER BY m.score DESC`, input.scanId, input.tenantId, exports.TAKEDOWN_MIN_SCORE).filter((row) => !(0, social_1.isSocialMedia)(row.found_url));
+     ORDER BY m.score DESC`, input.scanId, input.tenantId, exports.TAKEDOWN_MIN_SCORE);
     if (candidates.length === 0)
         return { created: 0, requestIds: [] };
     const created = createTakedownRequests({
@@ -251,7 +249,7 @@ function autoTakedownForScan(input) {
         actor: input.actor,
         matchIds: candidates.map((row) => row.id),
         source: "auto",
-        reason: `Automatic: similarity ${exports.TAKEDOWN_MIN_SCORE}% or higher and not social media`,
+        reason: `Automatic: similarity ${exports.TAKEDOWN_MIN_SCORE}% or higher`,
     });
     if (created.requestIds.length === 0)
         return { created: 0, requestIds: [] };

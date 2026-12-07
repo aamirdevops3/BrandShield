@@ -126,8 +126,8 @@ router.post("/", auth_1.requireAuth, auth_1.requireTenant, (0, auth_1.requirePer
         const ext = inspected.format === "jpeg" ? "jpg" : inspected.format;
         const objectKey = `tenants/${req.tenant.id}/assets/${assetId}/v1.${ext}`;
         const thumbKey = `tenants/${req.tenant.id}/assets/${assetId}/thumb-v1.webp`;
-        (0, storage_1.saveBuffer)(objectKey, req.file.buffer);
-        (0, storage_1.saveBuffer)(thumbKey, thumbnail);
+        await (0, storage_1.saveBuffer)(objectKey, req.file.buffer);
+        await (0, storage_1.saveBuffer)(thumbKey, thumbnail);
         const checksum = (0, crypto_1.sha256)(req.file.buffer);
         const timestamp = (0, crypto_1.nowIso)();
         (0, db_1.tx)(() => {
@@ -293,8 +293,8 @@ router.post("/:id/versions", auth_1.requireAuth, auth_1.requireTenant, (0, auth_
         const ext = inspected.format === "jpeg" ? "jpg" : inspected.format;
         const objectKey = `tenants/${req.tenant.id}/assets/${asset.id}/v${nextVersion}.${ext}`;
         const thumbKey = `tenants/${req.tenant.id}/assets/${asset.id}/thumb-v${nextVersion}.webp`;
-        (0, storage_1.saveBuffer)(objectKey, req.file.buffer);
-        (0, storage_1.saveBuffer)(thumbKey, thumbnail);
+        await (0, storage_1.saveBuffer)(objectKey, req.file.buffer);
+        await (0, storage_1.saveBuffer)(thumbKey, thumbnail);
         const checksum = (0, crypto_1.sha256)(req.file.buffer);
         const timestamp = (0, crypto_1.nowIso)();
         (0, db_1.tx)(() => {
