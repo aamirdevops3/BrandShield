@@ -19,7 +19,14 @@ function init() {
                 node_fs_1.default.mkdirSync((0, storage_1.storageRoot)(), { recursive: true });
             await (0, db_1.getDb)();
             await (0, company_1.normalizeRolesForSingleCompany)();
-            await (0, company_1.bootstrapDefaultCompany)();
+            try {
+                await (0, company_1.bootstrapDefaultCompany)();
+            }
+            catch (error) {
+                // Two instances can cold-start together and both try to create the default company; the loser just continues.
+                if (error.code !== "23505")
+                    throw error;
+            }
             return (0, app_1.createApp)();
         })().catch((error) => {
             appPromise = null; // let the next request retry a failed cold start

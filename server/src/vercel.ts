@@ -15,7 +15,12 @@ function init(): Promise<Express> {
       if (!process.env.BLOB_READ_WRITE_TOKEN) fs.mkdirSync(storageRoot(), { recursive: true });
       await getDb();
       await normalizeRolesForSingleCompany();
-      await bootstrapDefaultCompany();
+      try {
+        await bootstrapDefaultCompany();
+      } catch (error) {
+        // Two instances can cold-start together and both try to create the default company; the loser just continues.
+        if ((error as { code?: string }).code !== "23505") throw error;
+      }
       return createApp();
     })().catch((error) => {
       appPromise = null; // let the next request retry a failed cold start
