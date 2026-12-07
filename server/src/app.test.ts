@@ -207,11 +207,11 @@ describe("end-to-end tenant workflow", () => {
   });
 
   it("routes detections by score and platform, and keeps Cases and Google out of the API", async () => {
-    // One rule: only a 100% match is kept. Not social media -> takedown. Social media -> review. Anything lower -> dropped.
+    // One rule: only a 100% match is kept. Any platform -> takedown. Anything lower -> dropped.
     expect(config.matchMinScore).toBe(100);
     expect(routeForMatch(100, "https://shop.example.com/p/1")).toBe("takedown");
-    expect(routeForMatch(100, "https://www.instagram.com/p/abc")).toBe("review");
-    expect(routeForMatch(100, "https://m.facebook.com/x")).toBe("review");
+    expect(routeForMatch(100, "https://www.instagram.com/p/abc")).toBe("takedown");
+    expect(routeForMatch(100, "https://m.facebook.com/x")).toBe("takedown");
     expect(routeForMatch(99, "https://shop.example.com/p/1")).toBe("drop");
     expect(routeForMatch(91, "https://shop.example.com/p/1")).toBe("drop");
     expect(routeForMatch(85, "https://www.tiktok.com/@a/video/1")).toBe("drop");
@@ -340,7 +340,7 @@ describe("end-to-end tenant workflow", () => {
     expect(audit.length).toBeGreaterThanOrEqual(2);
   });
 
-  it("after a scan, only 100% non-social detections become takedown requests; social media stays for review", async () => {
+  it("after a scan, every 100% detection, social media included, becomes a takedown request", async () => {
     const scan = get<{ id: string }>("SELECT id FROM scans WHERE tenant_id = ? LIMIT 1", tenantId);
     expect(scan).toBeTruthy();
     const stamp = new Date().toISOString();
@@ -364,14 +364,14 @@ describe("end-to-end tenant workflow", () => {
       );
     }
     const auto = autoTakedownForScan({ tenantId, scanId: scan!.id, actor: { id: ownerId, email: "owner@workflow.test" } });
-    expect(auto.created).toBe(1);
+    expect(auto.created).toBe(2);
     const created = all<{ match_id: string; source: string }>(
       "SELECT match_id, source FROM takedown_requests WHERE match_id LIKE 'mat_auto-%' ORDER BY match_id",
     );
-    expect(created.map((row) => row.match_id)).toEqual(["mat_auto-hi-shop"]);
+    expect(created.map((row) => row.match_id)).toEqual(["mat_auto-hi-shop", "mat_auto-hi-social"]);
     expect(created.every((row) => row.source === "auto")).toBe(true);
-    // Social media at 100% and non-social 99% / 91% were NOT sent: below 100% is not a match, social media waits for a person.
-    for (const key of ["auto-hi-social", "auto-mid-shop", "auto-edge-shop"]) {
+    // 99% / 91% were NOT sent: below 100% is not a match.
+    for (const key of ["auto-mid-shop", "auto-edge-shop"]) {
       const row = get<{ review_status: string }>("SELECT review_status FROM matches WHERE id = ?", `mat_${key}`);
       expect(row?.review_status).toBe("pending");
       expect(get("SELECT 1 FROM takedown_requests WHERE match_id = ?", `mat_${key}`)).toBeUndefined();

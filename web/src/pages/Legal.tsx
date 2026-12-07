@@ -55,7 +55,7 @@ export default function Legal() {
                 authentication, rate limits or provider controls. The owner decides what to do with the email.
               </p>
               <p>
-                Only detections scoring <MatchScore /> against a protected asset are kept. Those not on social media become pending requests that are emailed only when you press Send email. Matches on social media are decided by a person in Detection review, and anything below <MatchScore /> is discarded. A sent email is not proof of removal. Request status is
+                Only detections scoring <MatchScore /> against a protected asset are kept. Those become pending requests on any platform and are emailed only when you press Send email. Anything below <MatchScore /> is discarded. A sent email is not proof of removal. Request status is
                 pending, emailed or email failed.
               </p>
             </div>

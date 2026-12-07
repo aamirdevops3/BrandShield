@@ -526,8 +526,8 @@ export async function createAndRunScan(input: RunScanInput): Promise<{
             nowIso(),
           );
           matchCount += 1;
-          // Detections are leads. Only results at the match threshold are stored; those not on social media become
-          // takedown requests after the scan completes (see autoTakedownForScan below), the rest wait for review.
+          // Detections are leads. Only results at the match threshold are stored; those become
+          // takedown requests after the scan completes (see autoTakedownForScan below).
           if (comparison.priority === "high" && highPriorityNotified < 3) {
             notifyHighPriorityDetection(input.tenantId, brand.brand_name, matchId, comparison.score);
             highPriorityNotified += 1;
@@ -591,8 +591,8 @@ export async function createAndRunScan(input: RunScanInput): Promise<{
       },
     });
 
-    // Routing: a threshold match NOT on social media -> takedown request, emailed to your private mailbox straight away.
-    // A threshold match on social media stays in Detection Review. Demo (mock) detections are never emailed.
+    // Routing: a threshold match (any platform) -> takedown request, emailed to your private mailbox straight away.
+    // Demo (mock) detections are never emailed.
     // A failure here must not fail the completed scan.
     let takedown: { created: number } | null = null;
     if (input.provider !== "mock") {

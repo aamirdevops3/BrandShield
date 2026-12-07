@@ -99,7 +99,7 @@ const modules = [
 const guardrails = [
   {
     title: "Humans decide",
-    body: "Only exact matches are kept. Those outside social media become pending requests (never emailed automatically); matches on social media wait for a person to decide, and every decision is audited.",
+    body: "Only exact matches are kept. They become pending requests on any platform (never emailed automatically), and every decision is audited.",
   },
   {
     title: "Receipts, not promises",
@@ -107,7 +107,7 @@ const guardrails = [
   },
   {
     title: "Similarity is not infringement",
-    body: "Scores are leads. Anything that is not an exact match is discarded, and a human reviews matches on social media.",
+    body: "Scores are leads. Anything that is not an exact match is discarded.",
   },
 ];
 
@@ -443,7 +443,7 @@ export default function Landing() {
             ],
             [
               "Are any emails sent automatically?",
-              "After a scan, only exact matches are kept. A match that is not on social media becomes a pending takedown request automatically, and is emailed only when you press Send email. A match on social media goes to Detection review for a person to decide. Anything lower is discarded.",
+              "After a scan, only exact matches are kept. A match becomes a pending takedown request automatically, on any platform, and is emailed only when you press Send email. Anything lower is discarded.",
             ],
             [
               "What if the email cannot be sent?",

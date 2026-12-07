@@ -205,7 +205,7 @@ export default function RequestDetail() {
             <div className="space-y-3 p-5">
               <Definition term="Status"><StatusBadge value={request.status} /></Definition>
               <Definition term="Similarity score">{Math.round(request.score)}%</Definition>
-              <Definition term="Source">{request.source === "auto" ? <>Automatic (<MatchScore /> match and not social media)</> : "Reviewer decision"}</Definition>
+              <Definition term="Source">{request.source === "auto" ? <>Automatic (<MatchScore /> match)</> : "Reviewer decision"}</Definition>
               <Definition term="Emailed to">{request.recipient_email ?? config.data?.recipient ?? "—"}</Definition>
               <Definition term="Emailed at">{request.emailed_at ? formatDateTime(request.emailed_at) : "Not sent yet"}</Definition>
               <Definition term="Takedown form">

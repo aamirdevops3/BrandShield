@@ -705,7 +705,7 @@ function ScanDetail({ id, onClose }: { id: string; onClose: () => void }) {
           <div>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-xs font-bold uppercase tracking-wide text-slate-400">Results</h3>
-              <p className="text-[10px] text-slate-400">Matches outside social media are emailed automatically; matches on social media go to Detection review.</p>
+              <p className="text-[10px] text-slate-400">Exact matches on any platform become takedown requests automatically.</p>
             </div>
             {(detail.data?.results ?? []).length === 0 ? (
               <p className="rounded-lg border border-dashed border-slate-300 px-4 py-8 text-center text-xs text-slate-500">

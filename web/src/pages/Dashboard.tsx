@@ -320,7 +320,7 @@ export default function Dashboard() {
               <div>
                 <h3 className="text-xs font-semibold text-ink-900">How detections are routed</h3>
                 <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
-                  Only detections scoring <MatchScore /> against a protected asset are kept. Those not on social media become a pending takedown request automatically; you press Send email to email it. Matches on social media wait in Detection review for a person to decide. Anything below <MatchScore /> is discarded.
+                  Only detections scoring <MatchScore /> against a protected asset are kept. Those become a pending takedown request automatically, on any platform; you press Send email to email it. Anything below <MatchScore /> is discarded.
                 </p>
                 <Link to="/detections" className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-brand-700 hover:underline">
                   Open detection review <ArrowRight className="h-3 w-3" aria-hidden />

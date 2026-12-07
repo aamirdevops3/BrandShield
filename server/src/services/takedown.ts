@@ -3,7 +3,6 @@ import { config } from "../config";
 import { newId, nowIso } from "../lib/crypto";
 import { badRequest, conflict, notFound } from "../lib/errors";
 import { isSearchEngine } from "../lib/searchEngines";
-import { isSocialMedia } from "../lib/social";
 import { recordAudit } from "./audit";
 import { captureEvidence } from "./evidence";
 import { mailerConfigured, mailerSetupHint, sendToConfiguredRecipient, type MailAttachment } from "./mailer";
@@ -18,7 +17,7 @@ export interface TakedownActor {
 
 /** One rule for everything: only detections at or above MATCH_MIN_SCORE (default 100%) are kept at all. */
 export const MATCH_MIN_SCORE = config.matchMinScore;
-/** A non-social detection at the threshold is turned into a takedown request automatically. */
+/** A detection at the threshold is turned into a takedown request automatically. */
 export const TAKEDOWN_MIN_SCORE = MATCH_MIN_SCORE;
 /** Detections at the threshold are kept for human review. Anything lower is not kept at all. */
 export const REVIEW_MIN_SCORE = MATCH_MIN_SCORE;
@@ -27,13 +26,12 @@ export type MatchRoute = "takedown" | "review" | "drop";
 
 /**
  * The single routing rule for a scan result:
- *  - at the match threshold and NOT on social media -> takedown request (pending; emailed only when a person presses Send email)
- *  - at the match threshold on social media -> Detection Review (a person decides)
+ *  - at the match threshold, on any platform (social media included) -> takedown request (pending; emailed only when a person presses Send email)
  *  - below the threshold -> dropped
  */
 export function routeForMatch(score: number, foundUrl: string): MatchRoute {
   if (isSearchEngine(foundUrl)) return "drop"; // a search-engine page is not a store selling the product
-  if (score >= TAKEDOWN_MIN_SCORE && !isSocialMedia(foundUrl)) return "takedown";
+  if (score >= TAKEDOWN_MIN_SCORE) return "takedown";
   if (score >= REVIEW_MIN_SCORE) return "review";
   return "drop";
 }
@@ -240,7 +238,7 @@ export async function emailTakedownRequests(
       `   Domain:        ${row.domain}`,
     ];
     if (row.image_url) lines.push(`   Found image:   ${row.image_url}`);
-    lines.push(`   Detected:      ${row.created_at}${row.source === "reviewer" ? "  (sent by a reviewer)" : `  (automatic, ${TAKEDOWN_MIN_SCORE}% match and not social media)`}`);
+    lines.push(`   Detected:      ${row.created_at}${row.source === "reviewer" ? "  (sent by a reviewer)" : `  (automatic, ${TAKEDOWN_MIN_SCORE}% match)`}`);
     if (row.is_mock) lines.push("   NOTE: this is a MOCK/demo detection, not a real internet find.");
     lines.push(`   Open in app:   ${config.appOrigin}/requests/${row.id}`);
     if (
@@ -334,9 +332,8 @@ export async function captureEvidenceInBackground(
 }
 
 /**
- * Called after a scan completes: turns every new threshold-level non-social detection from that scan into a takedown
+ * Called after a scan completes: turns every new threshold-level detection from that scan into a takedown
  * request (status "pending"). Nothing is emailed here: a person must press Send email on the request.
- * Detections on social media are left for Detection Review.
  */
 export function autoTakedownForScan(input: {
   tenantId: string;
@@ -352,7 +349,7 @@ export function autoTakedownForScan(input: {
     input.scanId,
     input.tenantId,
     TAKEDOWN_MIN_SCORE,
-  ).filter((row) => !isSocialMedia(row.found_url));
+  );
   if (candidates.length === 0) return { created: 0, requestIds: [] };
 
   const created = createTakedownRequests({
@@ -360,7 +357,7 @@ export function autoTakedownForScan(input: {
     actor: input.actor,
     matchIds: candidates.map((row) => row.id),
     source: "auto",
-    reason: `Automatic: similarity ${TAKEDOWN_MIN_SCORE}% or higher and not social media`,
+    reason: `Automatic: similarity ${TAKEDOWN_MIN_SCORE}% or higher`,
   });
   if (created.requestIds.length === 0) return { created: 0, requestIds: [] };
 

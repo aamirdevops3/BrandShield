@@ -73,7 +73,7 @@ export default function Detections() {
       />
 
       <InfoNote tone="teal" title="How detections get here" icon={<Info className="h-3.5 w-3.5" aria-hidden />}>
-        After a scan, only detections scoring <MatchScore /> are kept. Those not on social media become a pending takedown request automatically; nothing is emailed until you press Send email. Matches on social media land here for a person to decide. Anything below <MatchScore /> is discarded.
+        After a scan, only detections scoring <MatchScore /> are kept. Those become a pending takedown request automatically, on any platform; nothing is emailed until you press Send email. Anything below <MatchScore /> is discarded.
       </InfoNote>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

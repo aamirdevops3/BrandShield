@@ -178,7 +178,7 @@ export default function Requests() {
         <EmptyState
           icon={<FileSignature className="h-6 w-6" aria-hidden />}
           title="No takedown requests match"
-          description="Exact-match detections outside social media are turned into requests automatically. Matches on social media can be sent from Detection review."
+          description="Exact-match detections on any platform are turned into requests automatically."
           action={<Link to="/detections"><Button size="sm">Open detection review</Button></Link>}
         />
       ) : (
@@ -248,7 +248,7 @@ export default function Requests() {
           <div>
             <h3 className="text-xs font-semibold text-ink-900">How requests are created</h3>
             <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
-              After a scan, a detection scoring <MatchScore /> that is not on social media becomes a request automatically. A match on social media waits in Detection review until a person decides. Anything below <MatchScore /> is discarded. Requests are emailed to {config.data?.recipient ?? "your mailbox"} and submitted to the takedown Google Form, and a
+              After a scan, a detection scoring <MatchScore /> becomes a request automatically. Anything below <MatchScore /> is discarded. Requests are emailed to {config.data?.recipient ?? "your mailbox"} and submitted to the takedown Google Form, and a
               sent email or form is not proof that anything was removed.
             </p>
           </div>

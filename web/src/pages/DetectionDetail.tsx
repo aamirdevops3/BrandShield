@@ -118,7 +118,7 @@ export default function DetectionDetail() {
       )}
 
       <InfoNote tone="teal" title="How routing works" icon={<Info className="h-3.5 w-3.5" aria-hidden />}>
-        Only detections scoring <MatchScore /> are kept. Those not on social media become pending takedown requests (emailed only when you press Send email); matches on social media come here for a person to decide. Anything below <MatchScore /> is discarded.
+        Only detections scoring <MatchScore /> are kept. Those become pending takedown requests on any platform (emailed only when you press Send email). Anything below <MatchScore /> is discarded.
       </InfoNote>
 
       <div className="grid gap-4 xl:grid-cols-[1.55fr_1fr]">

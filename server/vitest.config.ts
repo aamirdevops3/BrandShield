@@ -18,6 +18,10 @@ export default defineConfig({
       EMAIL_ADAPTER: "outbox",
       SEARCH_PROVIDER: "none",
       SEARCH_API_KEY: "",
+      SEARCH_ENGINE_ID: "",
+      // Lens providers are read from these; keep a developer .env from leaking in.
+      SERPER_API_KEY: "",
+      SEARCHAPI_API_KEY: "",
       PUBLIC_BASE_URL: "",
       // Tests must never send real email, even when a developer has SMTP filled in .env.
       SMTP_HOST: "",
