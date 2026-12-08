@@ -3,7 +3,7 @@ import { Readable } from "node:stream";
 import { put as blobPut, get as blobGet, head as blobHead, del as blobDel } from "@vercel/blob";
 import path from "node:path";
 import { config } from "../config";
-import { get } from "../db";
+import { get, run } from "../db";
 import { AppError, badRequest, notFound } from "../lib/errors";
 import { hmac, safeEqual } from "../lib/crypto";
 
@@ -26,14 +26,54 @@ export function absolutePath(key: string): string {
   return path.join(storageRoot(), key);
 }
 
-/* Objects live in Vercel Blob (private store) when BLOB_READ_WRITE_TOKEN is set, otherwise on local disk. */
-function useBlob(): boolean {
-  return Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+/*
+ * Where objects live:
+ *   STORAGE_BACKEND=postgres  -> the `stored_files` table (free-tier friendly; used on Vercel without Blob)
+ *   BLOB_READ_WRITE_TOKEN set -> private Vercel Blob store
+ *   otherwise                 -> local disk under STORAGE_DIR
+ */
+type Backend = "postgres" | "blob" | "disk";
+
+function backend(): Backend {
+  if ((process.env.STORAGE_BACKEND ?? "").toLowerCase() === "postgres") return "postgres";
+  return process.env.BLOB_READ_WRITE_TOKEN ? "blob" : "disk";
+}
+
+/** Original asset images are not kept in the database store; fall back to the thumbnail saved next to them. */
+function thumbnailFallback(key: string): string | null {
+  const match = key.match(/^(.*\/assets\/[^/]+\/)(v\d+)\.[a-z0-9]+$/i);
+  return match ? `${match[1]}thumb-${match[2]}.webp` : null;
+}
+
+interface StoredRow {
+  content: Buffer;
+  size_bytes: number;
+}
+
+async function readStored(key: string): Promise<StoredRow | undefined> {
+  const row = await get<StoredRow>("SELECT content, size_bytes FROM stored_files WHERE key = ?", key);
+  if (row) return row;
+  const fallback = thumbnailFallback(key);
+  return fallback ? get<StoredRow>("SELECT content, size_bytes FROM stored_files WHERE key = ?", fallback) : undefined;
 }
 
 export async function saveBuffer(key: string, data: Buffer): Promise<void> {
   assertSafeKey(key);
-  if (useBlob()) {
+  const mode = backend();
+  if (mode === "postgres") {
+    await run(
+      `INSERT INTO stored_files (key, content, content_type, size_bytes, created_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (key) DO UPDATE SET content = EXCLUDED.content, content_type = EXCLUDED.content_type,
+         size_bytes = EXCLUDED.size_bytes, created_at = EXCLUDED.created_at`,
+      key,
+      data,
+      contentTypeForKey(key),
+      data.length,
+      new Date().toISOString(),
+    );
+    return;
+  }
+  if (mode === "blob") {
     await blobPut(key, data, { access: "private", addRandomSuffix: false, allowOverwrite: true, contentType: contentTypeForKey(key) });
     return;
   }
@@ -49,7 +89,13 @@ export async function saveFile(key: string, sourcePath: string): Promise<void> {
 export async function readFile(key: string): Promise<Buffer> {
   assertSafeKey(key);
   try {
-    if (useBlob()) {
+    const mode = backend();
+    if (mode === "postgres") {
+      const row = await readStored(key);
+      if (!row) throw new Error("missing");
+      return Buffer.from(row.content);
+    }
+    if (mode === "blob") {
       const result = await blobGet(key, { access: "private" });
       if (!result || result.statusCode !== 200) throw new Error("missing");
       return Buffer.from(await new Response(result.stream).arrayBuffer());
@@ -60,10 +106,15 @@ export async function readFile(key: string): Promise<Buffer> {
   }
 }
 
-/** Streams an object to a response. Returns false when the object does not exist. */
+/** Streams an object to a response. Returns null when the object does not exist. */
 export async function openFileStream(key: string): Promise<Readable | null> {
   assertSafeKey(key);
-  if (useBlob()) {
+  const mode = backend();
+  if (mode === "postgres") {
+    const row = await readStored(key);
+    return row ? Readable.from([Buffer.from(row.content)]) : null;
+  }
+  if (mode === "blob") {
     try {
       const result = await blobGet(key, { access: "private" });
       if (!result || result.statusCode !== 200) return null;
@@ -78,7 +129,9 @@ export async function openFileStream(key: string): Promise<Readable | null> {
 
 export async function fileExists(key: string): Promise<boolean> {
   assertSafeKey(key);
-  if (useBlob()) {
+  const mode = backend();
+  if (mode === "postgres") return Boolean(await get("SELECT 1 AS ok FROM stored_files WHERE key = ?", key));
+  if (mode === "blob") {
     try {
       await blobHead(key);
       return true;
@@ -95,7 +148,9 @@ export async function fileExists(key: string): Promise<boolean> {
 
 export async function fileSize(key: string): Promise<number> {
   assertSafeKey(key);
-  if (useBlob()) {
+  const mode = backend();
+  if (mode === "postgres") return (await get<{ size_bytes: number }>("SELECT size_bytes FROM stored_files WHERE key = ?", key))?.size_bytes ?? 0;
+  if (mode === "blob") {
     try {
       return (await blobHead(key)).size;
     } catch {
@@ -112,7 +167,9 @@ export async function fileSize(key: string): Promise<number> {
 export async function removeFile(key: string): Promise<void> {
   assertSafeKey(key);
   try {
-    if (useBlob()) await blobDel(key);
+    const mode = backend();
+    if (mode === "postgres") await run("DELETE FROM stored_files WHERE key = ?", key);
+    else if (mode === "blob") await blobDel(key);
     else fs.unlinkSync(absolutePath(key));
   } catch {
     /* best effort */
@@ -128,9 +185,9 @@ export function keyBelongsToTenant(key: string, tenantId: string): boolean {
 }
 
 export async function tenantStorageBytes(tenantId: string): Promise<number> {
-  if (useBlob()) {
-    // Object listing is a network call per request, so the quota is estimated from the sizes recorded in the database
-    // (asset versions + documents). Thumbnails and evidence snapshots are not counted in Blob mode.
+  if (backend() !== "disk") {
+    // Listing remote storage per request is slow, so the quota is estimated from the sizes recorded in the database
+    // (asset versions + documents). Thumbnails and evidence snapshots are not counted.
     const versions = (await get<{ total: number }>("SELECT COALESCE(SUM(size_bytes),0) AS total FROM asset_versions WHERE tenant_id = ?", tenantId))?.total ?? 0;
     const documents = (await get<{ total: number }>("SELECT COALESCE(SUM(size_bytes),0) AS total FROM documents WHERE tenant_id = ?", tenantId))?.total ?? 0;
     return versions + documents;

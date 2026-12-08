@@ -653,4 +653,18 @@ CREATE UNIQUE INDEX idx_users_email_ci ON users (lower(email));
 CREATE INDEX idx_invitations_email_ci ON invitations (lower(email));
 `,
   },
+  {
+    version: 9,
+    name: "stored_files",
+    // Object store inside Postgres, used on Vercel when no Blob store is available (STORAGE_BACKEND=postgres).
+    sql: `
+CREATE TABLE stored_files (
+  key TEXT PRIMARY KEY,
+  content BYTEA NOT NULL,
+  content_type TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
+`,
+  },
 ];

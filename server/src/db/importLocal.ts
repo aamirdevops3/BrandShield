@@ -99,6 +99,33 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
+async function importFilesToPostgres(storageDir: string): Promise<void> {
+  await getDb();
+  const root = path.resolve(storageDir);
+  // Original asset images (assets/<id>/v1.webp) are left out to stay within the free database size; the app falls back to
+  // the thumbnail stored next to them.
+  const original = /\/assets\/[^/]+\/v\d+\.[a-z0-9]+$/i;
+  const entries = walk(root)
+    .map((file) => ({ file, key: path.relative(root, file).split(path.sep).join("/") }))
+    .filter((entry) => !original.test(entry.key));
+  console.log(`${entries.length} files to store in Postgres (originals skipped).`);
+  let stored = 0;
+  for (let i = 0; i < entries.length; i += 10) {
+    const batch = entries.slice(i, i + 10);
+    await run(
+      `INSERT INTO stored_files (key, content, content_type, size_bytes, created_at) VALUES ${batch.map(() => "(?, ?, ?, ?, ?)").join(",")}
+       ON CONFLICT (key) DO UPDATE SET content = EXCLUDED.content, size_bytes = EXCLUDED.size_bytes`,
+      ...batch.flatMap((entry) => {
+        const data = fs.readFileSync(entry.file);
+        return [entry.key, data, contentTypeForKey(entry.key), data.length, new Date().toISOString()];
+      }),
+    );
+    stored += batch.length;
+    if (stored % 200 === 0) console.log(`  ${stored}/${entries.length}`);
+  }
+  console.log(`Stored ${stored} files in Postgres.`);
+}
+
 async function importFiles(storageDir: string): Promise<void> {
   if (!process.env.BLOB_READ_WRITE_TOKEN) throw new Error("BLOB_READ_WRITE_TOKEN is not set.");
   const root = path.resolve(storageDir);
@@ -147,7 +174,10 @@ async function main(): Promise<void> {
     return;
   }
   if (flag("db")) await importDatabase(option("sqlite") ?? "./data/brandshield.db");
-  if (flag("files")) await importFiles(option("storage") ?? "./storage");
+  if (flag("files")) {
+    if (option("to") === "postgres") await importFilesToPostgres(option("storage") ?? "./storage");
+    else await importFiles(option("storage") ?? "./storage");
+  }
   await closeDb();
 }
 

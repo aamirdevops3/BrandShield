@@ -42,13 +42,33 @@ function absolutePath(key) {
     assertSafeKey(key);
     return node_path_1.default.join(storageRoot(), key);
 }
-/* Objects live in Vercel Blob (private store) when BLOB_READ_WRITE_TOKEN is set, otherwise on local disk. */
-function useBlob() {
-    return Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+function backend() {
+    if ((process.env.STORAGE_BACKEND ?? "").toLowerCase() === "postgres")
+        return "postgres";
+    return process.env.BLOB_READ_WRITE_TOKEN ? "blob" : "disk";
+}
+/** Original asset images are not kept in the database store; fall back to the thumbnail saved next to them. */
+function thumbnailFallback(key) {
+    const match = key.match(/^(.*\/assets\/[^/]+\/)(v\d+)\.[a-z0-9]+$/i);
+    return match ? `${match[1]}thumb-${match[2]}.webp` : null;
+}
+async function readStored(key) {
+    const row = await (0, db_1.get)("SELECT content, size_bytes FROM stored_files WHERE key = ?", key);
+    if (row)
+        return row;
+    const fallback = thumbnailFallback(key);
+    return fallback ? (0, db_1.get)("SELECT content, size_bytes FROM stored_files WHERE key = ?", fallback) : undefined;
 }
 async function saveBuffer(key, data) {
     assertSafeKey(key);
-    if (useBlob()) {
+    const mode = backend();
+    if (mode === "postgres") {
+        await (0, db_1.run)(`INSERT INTO stored_files (key, content, content_type, size_bytes, created_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (key) DO UPDATE SET content = EXCLUDED.content, content_type = EXCLUDED.content_type,
+         size_bytes = EXCLUDED.size_bytes, created_at = EXCLUDED.created_at`, key, data, contentTypeForKey(key), data.length, new Date().toISOString());
+        return;
+    }
+    if (mode === "blob") {
         await (0, blob_1.put)(key, data, { access: "private", addRandomSuffix: false, allowOverwrite: true, contentType: contentTypeForKey(key) });
         return;
     }
@@ -62,7 +82,14 @@ async function saveFile(key, sourcePath) {
 async function readFile(key) {
     assertSafeKey(key);
     try {
-        if (useBlob()) {
+        const mode = backend();
+        if (mode === "postgres") {
+            const row = await readStored(key);
+            if (!row)
+                throw new Error("missing");
+            return Buffer.from(row.content);
+        }
+        if (mode === "blob") {
             const result = await (0, blob_1.get)(key, { access: "private" });
             if (!result || result.statusCode !== 200)
                 throw new Error("missing");
@@ -74,10 +101,15 @@ async function readFile(key) {
         throw (0, errors_1.notFound)("File not found.");
     }
 }
-/** Streams an object to a response. Returns false when the object does not exist. */
+/** Streams an object to a response. Returns null when the object does not exist. */
 async function openFileStream(key) {
     assertSafeKey(key);
-    if (useBlob()) {
+    const mode = backend();
+    if (mode === "postgres") {
+        const row = await readStored(key);
+        return row ? node_stream_1.Readable.from([Buffer.from(row.content)]) : null;
+    }
+    if (mode === "blob") {
         try {
             const result = await (0, blob_1.get)(key, { access: "private" });
             if (!result || result.statusCode !== 200)
@@ -93,7 +125,10 @@ async function openFileStream(key) {
 }
 async function fileExists(key) {
     assertSafeKey(key);
-    if (useBlob()) {
+    const mode = backend();
+    if (mode === "postgres")
+        return Boolean(await (0, db_1.get)("SELECT 1 AS ok FROM stored_files WHERE key = ?", key));
+    if (mode === "blob") {
         try {
             await (0, blob_1.head)(key);
             return true;
@@ -111,7 +146,10 @@ async function fileExists(key) {
 }
 async function fileSize(key) {
     assertSafeKey(key);
-    if (useBlob()) {
+    const mode = backend();
+    if (mode === "postgres")
+        return (await (0, db_1.get)("SELECT size_bytes FROM stored_files WHERE key = ?", key))?.size_bytes ?? 0;
+    if (mode === "blob") {
         try {
             return (await (0, blob_1.head)(key)).size;
         }
@@ -129,7 +167,10 @@ async function fileSize(key) {
 async function removeFile(key) {
     assertSafeKey(key);
     try {
-        if (useBlob())
+        const mode = backend();
+        if (mode === "postgres")
+            await (0, db_1.run)("DELETE FROM stored_files WHERE key = ?", key);
+        else if (mode === "blob")
             await (0, blob_1.del)(key);
         else
             node_fs_1.default.unlinkSync(absolutePath(key));
@@ -145,9 +186,9 @@ function keyBelongsToTenant(key, tenantId) {
     return key.startsWith(tenantKeyPrefix(tenantId));
 }
 async function tenantStorageBytes(tenantId) {
-    if (useBlob()) {
-        // Object listing is a network call per request, so the quota is estimated from the sizes recorded in the database
-        // (asset versions + documents). Thumbnails and evidence snapshots are not counted in Blob mode.
+    if (backend() !== "disk") {
+        // Listing remote storage per request is slow, so the quota is estimated from the sizes recorded in the database
+        // (asset versions + documents). Thumbnails and evidence snapshots are not counted.
         const versions = (await (0, db_1.get)("SELECT COALESCE(SUM(size_bytes),0) AS total FROM asset_versions WHERE tenant_id = ?", tenantId))?.total ?? 0;
         const documents = (await (0, db_1.get)("SELECT COALESCE(SUM(size_bytes),0) AS total FROM documents WHERE tenant_id = ?", tenantId))?.total ?? 0;
         return versions + documents;

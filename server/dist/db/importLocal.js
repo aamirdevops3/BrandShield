@@ -99,6 +99,30 @@ function walk(dir, out = []) {
     }
     return out;
 }
+async function importFilesToPostgres(storageDir) {
+    await (0, index_1.getDb)();
+    const root = node_path_1.default.resolve(storageDir);
+    // Original asset images (assets/<id>/v1.webp) are left out to stay within the free database size; the app falls back to
+    // the thumbnail stored next to them.
+    const original = /\/assets\/[^/]+\/v\d+\.[a-z0-9]+$/i;
+    const entries = walk(root)
+        .map((file) => ({ file, key: node_path_1.default.relative(root, file).split(node_path_1.default.sep).join("/") }))
+        .filter((entry) => !original.test(entry.key));
+    console.log(`${entries.length} files to store in Postgres (originals skipped).`);
+    let stored = 0;
+    for (let i = 0; i < entries.length; i += 10) {
+        const batch = entries.slice(i, i + 10);
+        await (0, index_1.run)(`INSERT INTO stored_files (key, content, content_type, size_bytes, created_at) VALUES ${batch.map(() => "(?, ?, ?, ?, ?)").join(",")}
+       ON CONFLICT (key) DO UPDATE SET content = EXCLUDED.content, size_bytes = EXCLUDED.size_bytes`, ...batch.flatMap((entry) => {
+            const data = node_fs_1.default.readFileSync(entry.file);
+            return [entry.key, data, (0, storage_1.contentTypeForKey)(entry.key), data.length, new Date().toISOString()];
+        }));
+        stored += batch.length;
+        if (stored % 200 === 0)
+            console.log(`  ${stored}/${entries.length}`);
+    }
+    console.log(`Stored ${stored} files in Postgres.`);
+}
 async function importFiles(storageDir) {
     if (!process.env.BLOB_READ_WRITE_TOKEN)
         throw new Error("BLOB_READ_WRITE_TOKEN is not set.");
@@ -152,8 +176,12 @@ async function main() {
     }
     if (flag("db"))
         await importDatabase(option("sqlite") ?? "./data/brandshield.db");
-    if (flag("files"))
-        await importFiles(option("storage") ?? "./storage");
+    if (flag("files")) {
+        if (option("to") === "postgres")
+            await importFilesToPostgres(option("storage") ?? "./storage");
+        else
+            await importFiles(option("storage") ?? "./storage");
+    }
     await (0, index_1.closeDb)();
 }
 main().catch((error) => {
