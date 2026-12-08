@@ -297,15 +297,15 @@ export default function Scans() {
         )}
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-[1.6fr_1fr]">
-        <Card>
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        <Card className="min-w-0">
           <CardHeader
             title="Scan history"
             description="Every scan records provider, start/end time, usage, status and coverage."
             actions={<span className="text-[10px] text-slate-400">{filteredScans.length} scans</span>}
           />
           <div className="overflow-x-auto">
-            <table className="table-base min-w-[720px]">
+            <table className="table-base min-w-[640px] [&_td]:px-2.5 [&_th]:px-2.5">
               <thead>
                 <tr>
                   <th>When</th>

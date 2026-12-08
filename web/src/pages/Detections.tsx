@@ -124,17 +124,17 @@ export default function Detections() {
       ) : (
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="table-base w-full table-fixed min-w-[820px] [&_td]:px-3 [&_th]:px-3">
+            <table className="table-base w-full table-fixed min-w-[1100px] [&_td]:px-3 [&_th]:px-3">
               <thead>
                 <tr>
                   <th className="w-10">#</th>
-                  <th className="w-[24%]">Comparison</th>
-                  <th className="w-[22%]">Found at</th>
+                  <th className="w-[22%]">Comparison</th>
+                  <th className="w-[16%]">Found at</th>
                   <th className="w-16">Score</th>
                   <th className="w-24">Priority</th>
-                  <th className="w-28">Review</th>
-                  <th className="w-28">Takedown</th>
-                  <th className="w-28" />
+                  <th className="w-56">Review</th>
+                  <th className="w-40">Takedown</th>
+                  <th className="w-32" />
                 </tr>
               </thead>
               <tbody>
