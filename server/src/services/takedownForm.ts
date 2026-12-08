@@ -3,6 +3,7 @@ import { config } from "../config";
 import { nowIso } from "../lib/crypto";
 import { recordAudit } from "./audit";
 import type { TakedownActor } from "./takedown";
+import { ownershipEvidenceForRequest } from "./ownershipEvidence";
 
 /**
  * Submits takedown requests to the owner's Google Form (Brand's Name, Brand's Product URL, URL-Need-To-Takedown,
@@ -53,12 +54,15 @@ async function setStatus(id: string, status: "submitted" | "failed" | "skipped",
   );
 }
 
-async function postToForm(row: FormRow, productUrl: string): Promise<void> {
+async function postToForm(row: FormRow, productUrl: string, ownershipStatement: string): Promise<void> {
   const entries = config.takedownFormEntries;
   const description = [
     `${Math.round(row.score)}% visual match to "${row.asset_title}"${row.sku ? ` (SKU ${row.sku})` : ""}.`,
     `Detected ${row.created_at} by BrandShield. Automated detection; please review.`,
-  ].join(" ");
+    ownershipStatement,
+  ]
+    .filter(Boolean)
+    .join(" ");
   const body = new URLSearchParams({
     [`entry.${entries.brandName}`]: row.brand_name,
     [`entry.${entries.productUrl}`]: productUrl,
@@ -119,7 +123,8 @@ export async function submitTakedownForms(
       continue;
     }
     try {
-      await postToForm(row, productUrl);
+      const evidence = await ownershipEvidenceForRequest(tenantId, row.id);
+      await postToForm(row, productUrl, evidence?.compact ?? "");
       await setStatus(row.id, "submitted", null);
       outcome.submitted += 1;
     } catch (error) {

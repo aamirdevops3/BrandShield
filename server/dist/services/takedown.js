@@ -18,6 +18,7 @@ const evidence_1 = require("./evidence");
 const mailer_1 = require("./mailer");
 const notifications_1 = require("./notifications");
 const storage_1 = require("./storage");
+const ownershipEvidence_1 = require("./ownershipEvidence");
 const takedownForm_1 = require("./takedownForm");
 /** One rule for everything: only detections at or above MATCH_MIN_SCORE (default 100%) are kept at all. */
 exports.MATCH_MIN_SCORE = config_1.config.matchMinScore;
@@ -179,6 +180,9 @@ async function emailTakedownRequests(tenantId, requestIds, actor) {
                 // The image is a convenience; the URL above is the record.
             }
         }
+        const evidence = await (0, ownershipEvidence_1.ownershipEvidenceForRequest)(tenantId, row.id);
+        if (evidence)
+            lines.push("", evidence.full);
         blocks.push(lines.join("\n"));
     }
     const text = [

@@ -8,6 +8,7 @@ import { captureEvidence } from "./evidence";
 import { mailerConfigured, mailerSetupHint, sendToConfiguredRecipient, type MailAttachment } from "./mailer";
 import { notifyRoles } from "./notifications";
 import { fileExists, readFile } from "./storage";
+import { ownershipEvidenceForRequest } from "./ownershipEvidence";
 import { submitTakedownForms } from "./takedownForm";
 
 export interface TakedownActor {
@@ -263,6 +264,8 @@ export async function emailTakedownRequests(
         // The image is a convenience; the URL above is the record.
       }
     }
+    const evidence = await ownershipEvidenceForRequest(tenantId, row.id);
+    if (evidence) lines.push("", evidence.full);
     blocks.push(lines.join("\n"));
   }
 

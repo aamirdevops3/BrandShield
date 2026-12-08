@@ -6,6 +6,7 @@ const db_1 = require("../db");
 const config_1 = require("../config");
 const crypto_1 = require("../lib/crypto");
 const audit_1 = require("./audit");
+const ownershipEvidence_1 = require("./ownershipEvidence");
 function takedownFormConfigured() {
     return config_1.config.takedownFormEnabled && config_1.config.enableOutboundFetch && Boolean(config_1.config.takedownFormId);
 }
@@ -18,12 +19,15 @@ async function setStatus(id, status, error) {
     const now = (0, crypto_1.nowIso)();
     await (0, db_1.run)("UPDATE takedown_requests SET form_status = ?, form_submitted_at = ?, form_error = ?, updated_at = ? WHERE id = ?", status, status === "submitted" ? now : null, error ? error.slice(0, 500) : null, now, id);
 }
-async function postToForm(row, productUrl) {
+async function postToForm(row, productUrl, ownershipStatement) {
     const entries = config_1.config.takedownFormEntries;
     const description = [
         `${Math.round(row.score)}% visual match to "${row.asset_title}"${row.sku ? ` (SKU ${row.sku})` : ""}.`,
         `Detected ${row.created_at} by BrandShield. Automated detection; please review.`,
-    ].join(" ");
+        ownershipStatement,
+    ]
+        .filter(Boolean)
+        .join(" ");
     const body = new URLSearchParams({
         [`entry.${entries.brandName}`]: row.brand_name,
         [`entry.${entries.productUrl}`]: productUrl,
@@ -72,7 +76,8 @@ async function submitTakedownForms(tenantId, requestIds, actor, options = {}) {
             continue;
         }
         try {
-            await postToForm(row, productUrl);
+            const evidence = await (0, ownershipEvidence_1.ownershipEvidenceForRequest)(tenantId, row.id);
+            await postToForm(row, productUrl, evidence?.compact ?? "");
             await setStatus(row.id, "submitted", null);
             outcome.submitted += 1;
         }

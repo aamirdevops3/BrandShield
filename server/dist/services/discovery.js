@@ -290,6 +290,7 @@ async function createAndRunScan(input) {
         // (default 70) similar to a protected asset, and never repeat a URL: not within
         // this scan and not one that an earlier scan already recorded.
         let skippedLowSimilarity = 0;
+        const nearMisses = [];
         let skippedDuplicateUrls = 0;
         let skippedOwnDomain = 0;
         if (webProvider) {
@@ -316,6 +317,7 @@ async function createAndRunScan(input) {
                 }, item.features, thresholds).score));
                 if (best < config_1.config.matchMinScore) {
                     skippedLowSimilarity += 1;
+                    nearMisses.push({ score: Math.round(best), domain: item.domain, url: item.foundUrl });
                     continue;
                 }
                 known.add(urlKey);
@@ -323,6 +325,10 @@ async function createAndRunScan(input) {
             }
             items = kept;
             coverageNote = `${coverageNote ? coverageNote + " " : ""}Kept ${items.length} result${items.length === 1 ? "" : "s"} at ${config_1.config.matchMinScore}% similarity or higher; skipped ${skippedLowSimilarity} below the threshold and ${skippedDuplicateUrls} duplicate URL${skippedDuplicateUrls === 1 ? "" : "s"}.${skippedOwnDomain ? ` Skipped ${skippedOwnDomain} result${skippedOwnDomain === 1 ? "" : "s"} on your own domain${owned.length === 1 ? "" : "s"} (${owned.join(", ")}).` : ""}`;
+            nearMisses.sort((x, y) => y.score - x.score);
+            if (nearMisses.length > 0) {
+                coverageNote += ` Closest results below the threshold: ${nearMisses.slice(0, 5).map((miss) => `${miss.score}% ${miss.domain}`).join(", ")}.`;
+            }
         }
         let matchCount = 0;
         let highPriorityNotified = 0;
@@ -367,6 +373,7 @@ async function createAndRunScan(input) {
                     matchMinScore: config_1.config.matchMinScore,
                     skippedLowSimilarity,
                     skippedDuplicateUrls,
+                    nearMisses: nearMisses.slice(0, 10),
                 }
                 : {
                     provider: input.provider,
