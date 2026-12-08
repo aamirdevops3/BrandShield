@@ -92,7 +92,9 @@ exports.config = {
         .replace(/^www\./, "")
         .replace(/[/?#].*$/, ""))
         .filter(Boolean),
-    lensMaxResults: Math.min(200, Math.max(5, int(env.LENS_MAX_RESULTS, 100))),
+    lensMaxResults: Math.min(600, Math.max(5, int(env.LENS_MAX_RESULTS, 300))),
+    // Search every configured Lens provider for each asset and merge the results (costs one query per provider per asset).
+    lensUseAllProviders: bool(env.LENS_USE_ALL_PROVIDERS, true),
     // Second-stage picture comparison for results that pass the fingerprint score (see lib/structural.ts).
     verifyStructure: bool(env.VERIFY_STRUCTURE, true),
     searchResultLimit: Math.min(20, Math.max(1, int(env.SEARCH_RESULT_LIMIT, 10))),

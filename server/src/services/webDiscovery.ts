@@ -805,7 +805,7 @@ async function resolveLensLink(link: string | undefined): Promise<string | null>
 /** How many assets are sent to the image-search provider at the same time. */
 const LENS_ASSET_CONCURRENCY = 3;
 /** Minimum inspection budget per asset, so a brand with many assets is not limited to the first one's matches. */
-const LENS_MIN_RESULTS_PER_ASSET = 15;
+const LENS_MIN_RESULTS_PER_ASSET = 60;
 /** Where the next run starts per brand, so assets left over by a time limit are searched first next time. */
 const lensCursor = new Map<string, number>();
 
@@ -864,6 +864,7 @@ async function discoverViaLens(input: {
     const sourceUrl = sourceImageUrl(asset.original_name);
     const imageUrls = sourceUrl ? [sourceUrl, signedUrl] : [signedUrl];
     let lastError: unknown = null;
+    let succeeded = false;
     // Providers are tried in order. One that is exhausted (or rejects its key) is skipped for a cooldown period; any
     // other failure just moves this asset on to the next provider.
     for (const entry of input.providers) {
@@ -884,7 +885,10 @@ async function discoverViaLens(input: {
         }
         if (!fetched) throw imageError;
         await collect(position, fetched, entry.provider);
-        return;
+        succeeded = true;
+        // By default every provider is searched and the results are merged (duplicate pages are removed later), so
+        // the scan finds as many matches as the providers can return between them.
+        if (!config.lensUseAllProviders) return;
       } catch (error) {
         lastError = error;
         const reason = error instanceof Error ? error.message.slice(0, 140) : "failed";
@@ -896,6 +900,7 @@ async function discoverViaLens(input: {
         }
       }
     }
+    if (succeeded) return;
     throw lastError ?? new AppError(502, "provider_unavailable", "Every image-search provider is exhausted. Add credit or another provider key and try again.");
   };
 
