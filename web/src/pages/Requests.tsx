@@ -187,6 +187,7 @@ export default function Requests() {
             <table className="table-base">
               <thead>
                 <tr>
+                  <th className="w-12">#</th>
                   <th>Brand</th>
                   <th>Asset</th>
                   <th>Domain</th>
@@ -198,8 +199,9 @@ export default function Requests() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((request) => (
+                {rows.map((request, index) => (
                   <tr key={request.id}>
+                    <td className="text-xs font-semibold tabular-nums text-slate-500">{index + 1}</td>
                     <td className="text-xs">{request.brand_name}</td>
                     <td>
                       <div className="flex items-center gap-1.5">

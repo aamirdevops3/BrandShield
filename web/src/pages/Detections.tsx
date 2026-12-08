@@ -127,6 +127,7 @@ export default function Detections() {
             <table className="table-base">
               <thead>
                 <tr>
+                  <th className="w-12">#</th>
                   <th>Comparison</th>
                   <th>Found at</th>
                   <th>Score</th>
@@ -137,8 +138,9 @@ export default function Detections() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((match: any) => (
+                {rows.map((match: any, index: number) => (
                   <tr key={match.id}>
+                    <td className="text-xs font-semibold tabular-nums text-slate-500">{index + 1}</td>
                     <td>
                       <div className="flex items-center gap-2">
                         <div className="relative h-12 w-10 shrink-0 overflow-hidden rounded bg-slate-100">
