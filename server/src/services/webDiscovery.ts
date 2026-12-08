@@ -21,6 +21,12 @@ const MIN_IMAGE_SIDE = 180;
 const MIN_IMAGE_AREA = 60_000;
 const MIN_DISCOVERY_SCORE = 45;
 
+/** Assets imported from a web address keep that address as original_name ("csvurl:<url>"). */
+export function sourceImageUrl(originalName: string | null | undefined): string | null {
+  const match = /^csvurl:(https?:\/\/\S+)$/i.exec(originalName ?? "");
+  return match ? match[1] : null;
+}
+
 export interface ScannableAsset extends AssetForScan {
   features: ImageFeatures;
 }
@@ -852,16 +858,31 @@ async function discoverViaLens(input: {
 
   const searchAsset = async (position: number): Promise<void> => {
     const asset = ordered[position];
-    const imageUrl = `${config.publicBaseUrl}/api/public/asset/${signDownload(asset.object_key, input.tenantId, "lens-search", 900)}.jpg`;
+    const signedUrl = `${config.publicBaseUrl}/api/public/asset/${signDownload(asset.object_key, input.tenantId, "lens-search", 900)}.jpg`;
+    // Assets imported from a web address are searched with that original, full-size public image: it works without a
+    // stored copy and gives Google the best picture. The signed link to our own copy is the fallback.
+    const sourceUrl = sourceImageUrl(asset.original_name);
+    const imageUrls = sourceUrl ? [sourceUrl, signedUrl] : [signedUrl];
     let lastError: unknown = null;
     // Providers are tried in order. One that is exhausted (or rejects its key) is skipped for a cooldown period; any
     // other failure just moves this asset on to the next provider.
     for (const entry of input.providers) {
       if (providerIsExhausted(entry.provider)) continue;
       try {
-        const fetched = await runLensProvider(entry.provider, entry.apiKey, imageUrl, (message) =>
-          errors.push(`${message} ("${asset.title.slice(0, 40)}")`),
-        );
+        let fetched: LensMatch[] | null = null;
+        let imageError: unknown = null;
+        for (const imageUrl of imageUrls) {
+          try {
+            fetched = await runLensProvider(entry.provider, entry.apiKey, imageUrl, (message) =>
+              errors.push(`${message} ("${asset.title.slice(0, 40)}")`),
+            );
+            break;
+          } catch (error) {
+            imageError = error;
+            if (isLensExhaustedError(error)) throw error; // quota/key problem: the other image URL will not help
+          }
+        }
+        if (!fetched) throw imageError;
         await collect(position, fetched, entry.provider);
         return;
       } catch (error) {

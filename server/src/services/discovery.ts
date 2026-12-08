@@ -45,6 +45,7 @@ export interface AssetForScan {
   height: number;
   object_key: string;
   thumb_key: string;
+  original_name: string | null;
 }
 
 export interface ScanActor {
@@ -77,7 +78,7 @@ const MOCK_DOMAINS = [
 export async function assetsForScan(tenantId: string, brandId: string): Promise<AssetForScan[]> {
   return await all<AssetForScan>(
     `SELECT a.id, a.brand_id, a.title, a.asset_type, a.sku, a.collection, a.dhash, a.ahash, a.avg_color,
-            a.width, a.height, v.object_key, v.thumb_key
+            a.width, a.height, v.object_key, v.thumb_key, v.original_name
      FROM assets a
      JOIN asset_versions v ON v.asset_id = a.id AND v.version = a.current_version
      WHERE a.tenant_id = ? AND a.brand_id = ? AND a.status = 'ready'

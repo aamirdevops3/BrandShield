@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.BOT_USER_AGENT = void 0;
+exports.sourceImageUrl = sourceImageUrl;
 exports.isLensProvider = isLensProvider;
 exports.labelForSearchProvider = labelForSearchProvider;
 exports.searchProviderLabel = searchProviderLabel;
@@ -40,6 +41,11 @@ const IMAGE_MAX_BYTES = 10_000_000;
 const MIN_IMAGE_SIDE = 180;
 const MIN_IMAGE_AREA = 60_000;
 const MIN_DISCOVERY_SCORE = 45;
+/** Assets imported from a web address keep that address as original_name ("csvurl:<url>"). */
+function sourceImageUrl(originalName) {
+    const match = /^csvurl:(https?:\/\/\S+)$/i.exec(originalName ?? "");
+    return match ? match[1] : null;
+}
 /** Providers that search by image (Google Lens) instead of by text query. */
 function isLensProvider(provider) {
     return provider === "serper" || provider === "searchapi" || provider === "serpapi";
@@ -745,7 +751,11 @@ async function discoverViaLens(input) {
     };
     const searchAsset = async (position) => {
         const asset = ordered[position];
-        const imageUrl = `${config_1.config.publicBaseUrl}/api/public/asset/${(0, storage_1.signDownload)(asset.object_key, input.tenantId, "lens-search", 900)}.jpg`;
+        const signedUrl = `${config_1.config.publicBaseUrl}/api/public/asset/${(0, storage_1.signDownload)(asset.object_key, input.tenantId, "lens-search", 900)}.jpg`;
+        // Assets imported from a web address are searched with that original, full-size public image: it works without a
+        // stored copy and gives Google the best picture. The signed link to our own copy is the fallback.
+        const sourceUrl = sourceImageUrl(asset.original_name);
+        const imageUrls = sourceUrl ? [sourceUrl, signedUrl] : [signedUrl];
         let lastError = null;
         // Providers are tried in order. One that is exhausted (or rejects its key) is skipped for a cooldown period; any
         // other failure just moves this asset on to the next provider.
@@ -753,7 +763,21 @@ async function discoverViaLens(input) {
             if (providerIsExhausted(entry.provider))
                 continue;
             try {
-                const fetched = await runLensProvider(entry.provider, entry.apiKey, imageUrl, (message) => errors.push(`${message} ("${asset.title.slice(0, 40)}")`));
+                let fetched = null;
+                let imageError = null;
+                for (const imageUrl of imageUrls) {
+                    try {
+                        fetched = await runLensProvider(entry.provider, entry.apiKey, imageUrl, (message) => errors.push(`${message} ("${asset.title.slice(0, 40)}")`));
+                        break;
+                    }
+                    catch (error) {
+                        imageError = error;
+                        if (isLensExhaustedError(error))
+                            throw error; // quota/key problem: the other image URL will not help
+                    }
+                }
+                if (!fetched)
+                    throw imageError;
                 await collect(position, fetched, entry.provider);
                 return;
             }
