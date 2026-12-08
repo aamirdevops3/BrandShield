@@ -9,6 +9,7 @@ const db_1 = require("../db");
 const crypto_1 = require("../lib/crypto");
 const errors_1 = require("../lib/errors");
 const ownDomains_1 = require("../lib/ownDomains");
+const structural_1 = require("../lib/structural");
 const perceptual_1 = require("../lib/perceptual");
 const images_1 = require("./images");
 const storage_1 = require("./storage");
@@ -290,6 +291,7 @@ async function createAndRunScan(input) {
         // (default 70) similar to a protected asset, and never repeat a URL: not within
         // this scan and not one that an earlier scan already recorded.
         let skippedLowSimilarity = 0;
+        let skippedDifferentPicture = 0;
         const nearMisses = [];
         let skippedDuplicateUrls = 0;
         let skippedOwnDomain = 0;
@@ -308,23 +310,48 @@ async function createAndRunScan(input) {
                     skippedDuplicateUrls += 1;
                     continue;
                 }
-                const best = Math.max(0, ...assets.map((asset) => (0, perceptual_1.comparePerceptual)({
-                    dhash: asset.dhash,
-                    ahash: asset.ahash,
-                    avgColor: (0, perceptual_1.parseColour)(asset.avg_color),
-                    width: asset.width,
-                    height: asset.height,
-                }, item.features, thresholds).score));
+                let best = 0;
+                let bestAsset = null;
+                for (const asset of assets) {
+                    const score = (0, perceptual_1.comparePerceptual)({
+                        dhash: asset.dhash,
+                        ahash: asset.ahash,
+                        avgColor: (0, perceptual_1.parseColour)(asset.avg_color),
+                        width: asset.width,
+                        height: asset.height,
+                    }, item.features, thresholds).score;
+                    if (score > best) {
+                        best = score;
+                        bestAsset = asset;
+                    }
+                }
                 if (best < config_1.config.matchMinScore) {
                     skippedLowSimilarity += 1;
                     nearMisses.push({ score: Math.round(best), domain: item.domain, url: item.foundUrl });
                     continue;
+                }
+                // The fingerprints only see a coarse pattern, so look at the two pictures themselves before keeping it.
+                if (config_1.config.verifyStructure && bestAsset && item.imageObjectKey) {
+                    try {
+                        const [assetImage, foundImage] = [await (0, storage_1.readFile)(bestAsset.thumb_key), await (0, storage_1.readFile)(item.imageObjectKey)];
+                        const structure = await (0, structural_1.compareStructure)(assetImage, foundImage);
+                        if (!structure.ok) {
+                            skippedDifferentPicture += 1;
+                            continue;
+                        }
+                    }
+                    catch {
+                        // A picture that cannot be read is not a reason to drop the result; keep it for a person to review.
+                    }
                 }
                 known.add(urlKey);
                 kept.push(item);
             }
             items = kept;
             coverageNote = `${coverageNote ? coverageNote + " " : ""}Kept ${items.length} result${items.length === 1 ? "" : "s"} at ${config_1.config.matchMinScore}% similarity or higher; skipped ${skippedLowSimilarity} below the threshold and ${skippedDuplicateUrls} duplicate URL${skippedDuplicateUrls === 1 ? "" : "s"}.${skippedOwnDomain ? ` Skipped ${skippedOwnDomain} result${skippedOwnDomain === 1 ? "" : "s"} on your own domain${owned.length === 1 ? "" : "s"} (${owned.join(", ")}).` : ""}`;
+            if (skippedDifferentPicture > 0) {
+                coverageNote += ` Skipped ${skippedDifferentPicture} result${skippedDifferentPicture === 1 ? "" : "s"} whose fingerprint matched but whose picture was clearly a different product.`;
+            }
             nearMisses.sort((x, y) => y.score - x.score);
             if (nearMisses.length > 0) {
                 coverageNote += ` Closest results below the threshold: ${nearMisses.slice(0, 5).map((miss) => `${miss.score}% ${miss.domain}`).join(", ")}.`;
@@ -373,6 +400,7 @@ async function createAndRunScan(input) {
                     matchMinScore: config_1.config.matchMinScore,
                     skippedLowSimilarity,
                     skippedDuplicateUrls,
+                    skippedDifferentPicture,
                     nearMisses: nearMisses.slice(0, 10),
                 }
                 : {

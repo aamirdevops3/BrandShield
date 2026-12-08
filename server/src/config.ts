@@ -101,6 +101,8 @@ export const config = {
     )
     .filter(Boolean),
   lensMaxResults: Math.min(200, Math.max(5, int(env.LENS_MAX_RESULTS, 100))),
+  // Second-stage picture comparison for results that pass the fingerprint score (see lib/structural.ts).
+  verifyStructure: bool(env.VERIFY_STRUCTURE, true),
   searchResultLimit: Math.min(20, Math.max(1, int(env.SEARCH_RESULT_LIMIT, 10))),
   emailAdapter: (env.EMAIL_ADAPTER ?? "outbox") as "outbox" | "smtp",
   // SMTP transport, used only to email takedown requests to REQUEST_EMAIL_TO.
