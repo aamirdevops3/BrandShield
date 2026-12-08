@@ -37,6 +37,8 @@ import { ApiError, api, fileUrl, upload } from "../lib/api";
 import { CsvUrlImportModal } from "../components/CsvUrlImport";
 import { formatBytes, formatDate, label, timeAgo } from "../lib/format";
 
+const PAGE_SIZE = 48;
+
 const ASSET_TYPES = [
   ["product_photo", "Product photo"],
   ["campaign_image", "Campaign image"],
@@ -53,11 +55,27 @@ export default function Assets() {
   const { can } = useSession();
   const { toast } = useToast();
   const brandFilter = searchParams.get("brandId") ?? "";
-  const assets = useApiQuery<any>(`/assets${brandFilter ? `?brandId=${encodeURIComponent(brandFilter)}` : ""}`, [brandFilter]);
   const brands = useApiQuery<any>("/brands");
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [type, setType] = useState("");
   const [collection, setCollection] = useState("");
+  const [page, setPage] = useState(0);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+  // Any filter change starts again from the first page.
+  useEffect(() => setPage(0), [brandFilter, type, collection, debouncedSearch]);
+  const assetsPath = useMemo(() => {
+    const query = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(page * PAGE_SIZE) });
+    if (brandFilter) query.set("brandId", brandFilter);
+    if (type) query.set("type", type);
+    if (collection) query.set("collection", collection);
+    if (debouncedSearch) query.set("q", debouncedSearch);
+    return `/assets?${query.toString()}`;
+  }, [brandFilter, type, collection, debouncedSearch, page]);
+  const assets = useApiQuery<any>(assetsPath);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [csvOpen, setCsvOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -81,16 +99,10 @@ export default function Assets() {
     }
   }, [assets.data, selectedId]);
 
-  const filtered = useMemo(
-    () =>
-      (assets.data?.assets ?? []).filter((asset: any) => {
-        if (type && asset.asset_type !== type) return false;
-        if (collection && asset.collection !== collection) return false;
-        const haystack = `${asset.title} ${asset.sku ?? ""} ${asset.collection ?? ""} ${asset.asset_type}`.toLowerCase();
-        return haystack.includes(search.toLowerCase());
-      }),
-    [assets.data, type, collection, search],
-  );
+  // Filtering, search and paging happen on the server, so every asset is reachable, not just the first 200.
+  const filtered: any[] = assets.data?.assets ?? [];
+  const total = Number(assets.data?.total ?? filtered.length);
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   const submitUpload = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -166,7 +178,7 @@ export default function Assets() {
       ) : filtered.length === 0 ? (
         <EmptyState
           icon={<ImageIcon className="h-6 w-6" aria-hidden />}
-          title={assets.data?.assets?.length ? "No assets match these filters" : "No protected assets yet"}
+          title={brandFilter || type || collection || debouncedSearch ? "No assets match these filters" : "No protected assets yet"}
           description="Upload original product photos, campaign images, logos, artwork or textile prints. Supported: JPG, PNG and WebP up to 15 MB."
           action={can("assets.manage") ? <Button size="sm" onClick={() => setUploadOpen(true)}>Upload your first asset</Button> : undefined}
         />
@@ -201,6 +213,23 @@ export default function Assets() {
               </Card>
             </button>
           ))}
+        </div>
+      )}
+
+      {total > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-slate-600">
+          <span>
+            Showing {page * PAGE_SIZE + 1}–{Math.min(total, (page + 1) * PAGE_SIZE)} of {total.toLocaleString()} assets
+          </span>
+          {pageCount > 1 && (
+            <div className="flex items-center gap-2">
+              <Button size="sm" tone="secondary" disabled={page === 0 || assets.loading} onClick={() => setPage(0)}>First</Button>
+              <Button size="sm" tone="secondary" disabled={page === 0 || assets.loading} onClick={() => setPage((current) => Math.max(0, current - 1))}>Previous</Button>
+              <span className="px-1">Page {page + 1} of {pageCount}</span>
+              <Button size="sm" tone="secondary" disabled={page >= pageCount - 1 || assets.loading} onClick={() => setPage((current) => Math.min(pageCount - 1, current + 1))}>Next</Button>
+              <Button size="sm" tone="secondary" disabled={page >= pageCount - 1 || assets.loading} onClick={() => setPage(pageCount - 1)}>Last</Button>
+            </div>
+          )}
         </div>
       )}
 

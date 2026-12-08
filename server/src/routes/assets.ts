@@ -101,6 +101,11 @@ router.get("/", requireAuth, requireTenant, requirePermission("assets.view"), as
     res.json({ assets: rows, collections: [] });
     return;
   }
+  // Paging: `limit` (1-200) and `offset`. Without `limit` the legacy cap of 200 applies.
+  const limit = Math.min(200, Math.max(1, Number.parseInt(String(req.query.limit ?? ""), 10) || 200));
+  const offset = Math.max(0, Number.parseInt(String(req.query.offset ?? ""), 10) || 0);
+  const total =
+    (await get<{ count: number }>(`SELECT COUNT(*) AS count FROM assets a WHERE ${filters.join(" AND ")}`, ...params))?.count ?? 0;
   const assets = await all(
     `SELECT a.*, b.brand_name, v.thumb_key, v.size_bytes, v.mime, v.checksum_sha256,
        (SELECT COUNT(*) FROM matches m WHERE m.asset_id = a.id AND m.review_status = 'confirmed') AS confirmed_matches,
@@ -108,14 +113,16 @@ router.get("/", requireAuth, requireTenant, requirePermission("assets.view"), as
      FROM assets a JOIN brands b ON b.id = a.brand_id
      JOIN asset_versions v ON v.asset_id = a.id AND v.version = a.current_version
      WHERE ${filters.join(" AND ")}
-     ORDER BY a.created_at DESC LIMIT 200`,
+     ORDER BY a.created_at DESC, a.id LIMIT ? OFFSET ?`,
     ...params,
+    limit,
+    offset,
   );
   const collections = (await all<{ collection: string }>(
     "SELECT DISTINCT collection FROM assets WHERE tenant_id = ? AND collection IS NOT NULL ORDER BY collection",
     req.tenant!.id,
   )).map((row) => row.collection);
-  res.json({ assets, collections });
+  res.json({ assets, collections, total, limit, offset });
 });
 
 router.post(
