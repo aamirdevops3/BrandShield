@@ -184,32 +184,32 @@ export default function Requests() {
       ) : (
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="table-base">
+            <table className="table-base w-full table-fixed min-w-[900px] [&_td]:px-3 [&_th]:px-3">
               <thead>
                 <tr>
-                  <th className="w-12">#</th>
-                  <th>Brand</th>
-                  <th>Asset</th>
-                  <th>Domain</th>
-                  <th>Score</th>
-                  <th>Status</th>
-                  <th>Source</th>
-                  <th>Time</th>
-                  <th />
+                  <th className="w-10">#</th>
+                  <th className="w-[14%]">Brand</th>
+                  <th className="w-[20%]">Asset</th>
+                  <th className="w-[16%]">Domain</th>
+                  <th className="w-16">Score</th>
+                  <th className="w-28">Status</th>
+                  <th className="w-24">Source</th>
+                  <th className="w-20">Time</th>
+                  <th className="w-20" />
                 </tr>
               </thead>
               <tbody>
                 {rows.map((request, index) => (
                   <tr key={request.id}>
                     <td className="text-xs font-semibold tabular-nums text-slate-500">{index + 1}</td>
-                    <td className="text-xs">{request.brand_name}</td>
+                    <td className="truncate text-xs">{request.brand_name}</td>
                     <td>
                       <div className="flex items-center gap-1.5">
-                        <Link to={`/requests/${request.id}`} className="max-w-56 truncate text-xs font-semibold text-ink-900 hover:text-brand-700">{request.asset_title}</Link>
+                        <Link to={`/requests/${request.id}`} className="block truncate text-xs font-semibold text-ink-900 hover:text-brand-700">{request.asset_title}</Link>
                         {request.is_mock ? <MockBadge /> : null}
                       </div>
                     </td>
-                    <td className="max-w-48 truncate text-xs text-slate-600" title={request.found_url}>{request.domain}</td>
+                    <td className="truncate text-xs text-slate-600" title={request.found_url}>{request.domain}</td>
                     <td className="text-sm font-bold tabular-nums text-ink-900">{Math.round(request.score)}%</td>
                     <td>
                       <StatusBadge value={request.status} />
