@@ -124,17 +124,17 @@ export default function Detections() {
       ) : (
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="table-base">
+            <table className="table-base w-full table-fixed min-w-[820px] [&_td]:px-3 [&_th]:px-3">
               <thead>
                 <tr>
-                  <th className="w-12">#</th>
-                  <th>Comparison</th>
-                  <th>Found at</th>
-                  <th>Score</th>
-                  <th>Priority</th>
-                  <th>Review</th>
-                  <th>Takedown</th>
-                  <th />
+                  <th className="w-10">#</th>
+                  <th className="w-[24%]">Comparison</th>
+                  <th className="w-[22%]">Found at</th>
+                  <th className="w-16">Score</th>
+                  <th className="w-24">Priority</th>
+                  <th className="w-28">Review</th>
+                  <th className="w-28">Takedown</th>
+                  <th className="w-28" />
                 </tr>
               </thead>
               <tbody>
@@ -149,9 +149,9 @@ export default function Detections() {
                         <div className="relative h-12 w-10 shrink-0 overflow-hidden rounded bg-slate-100 ring-1 ring-slate-200">
                           {fileUrl(match.image_object_key) ? <img src={fileUrl(match.image_object_key) ?? ""} alt="" className="h-full w-full object-cover" loading="lazy" /> : null}
                         </div>
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
-                            <p className="max-w-48 truncate text-xs font-semibold text-ink-900">{match.asset_title}</p>
+                            <p className="truncate text-xs font-semibold text-ink-900">{match.asset_title}</p>
                             {match.is_mock ? <MockBadge /> : null}
                           </div>
                           <p className="text-[10px] text-slate-400">{match.brand_name} · {label(match.asset_type)}</p>
@@ -159,8 +159,8 @@ export default function Detections() {
                       </div>
                     </td>
                     <td>
-                      <p className="max-w-64 truncate text-xs text-slate-700">{match.page_title ?? "Untitled page"}</p>
-                      <p className="max-w-64 truncate text-[10px] text-slate-400">{match.domain}</p>
+                      <p className="truncate text-xs text-slate-700">{match.page_title ?? "Untitled page"}</p>
+                      <p className="truncate text-[10px] text-slate-400">{match.domain}</p>
                     </td>
                     <td>
                       <span className={`text-sm font-bold tabular-nums ${match.priority === "high" ? "text-red-700" : match.priority === "medium" ? "text-amber-700" : "text-slate-500"}`}>{Math.round(match.score)}</span>
@@ -179,7 +179,7 @@ export default function Detections() {
                         <span className="text-[10px] text-slate-300">—</span>
                       )}
                     </td>
-                    <td className="text-right">
+                    <td className="whitespace-nowrap text-right">
                       <Link to={`/detections/${match.id}`} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:border-brand-300 hover:text-brand-700">
                         <Eye className="h-3 w-3" aria-hidden /> Review
                       </Link>
