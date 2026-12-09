@@ -113,13 +113,15 @@ router.get("/", requireAuth, requireTenant, requirePermission("assets.view"), as
      FROM assets a JOIN brands b ON b.id = a.brand_id
      JOIN asset_versions v ON v.asset_id = a.id AND v.version = a.current_version
      WHERE ${filters.join(" AND ")}
-     ORDER BY a.created_at DESC, a.id LIMIT ? OFFSET ?`,
+     ORDER BY CASE WHEN LOWER(COALESCE(a.collection, '')) LIKE 'best%seller%' THEN 0 ELSE 1 END, a.created_at DESC, a.id LIMIT ? OFFSET ?`,
     ...params,
     limit,
     offset,
   );
   const collections = (await all<{ collection: string }>(
-    "SELECT DISTINCT collection FROM assets WHERE tenant_id = ? AND collection IS NOT NULL ORDER BY collection",
+    `SELECT collection FROM assets WHERE tenant_id = ? AND collection IS NOT NULL
+     GROUP BY collection
+     ORDER BY CASE WHEN LOWER(collection) LIKE 'best%seller%' THEN 0 ELSE 1 END, collection`,
     req.tenant!.id,
   )).map((row) => row.collection);
   res.json({ assets, collections, total, limit, offset });

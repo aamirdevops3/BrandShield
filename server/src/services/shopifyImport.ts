@@ -62,6 +62,8 @@ export interface ShopifyImage {
   pageUrl: string;
   /** Where the image came from; defaults to the Shopify export. */
   origin?: "shopify" | "csv-url";
+  /** When the image is already in the library, update its collection label to this image's collection. */
+  retag?: boolean;
 }
 
 function stripHtml(html: string): string {
@@ -212,6 +214,10 @@ export function parseCollectionUrl(raw: string): { origin: string; handle: strin
 /** Read every product image from a public Shopify collection via its products.json feed. */
 export async function fetchCollectionImages(collectionUrl: string): Promise<ShopifyImage[]> {
   const { origin, handle } = parseCollectionUrl(collectionUrl);
+  const collectionLabel = handle
+    .replace(/[-_]+/g, " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase())
+    .slice(0, 120); // "best-sellers" -> "Best Sellers"
   const images: ShopifyImage[] = [];
   const seen = new Set<string>();
   for (let page = 1; page <= 20; page += 1) {
@@ -248,9 +254,10 @@ export async function fetchCollectionImages(collectionUrl: string): Promise<Shop
           position,
           alt: (image.alt ?? "").trim(),
           sku,
-          collection: (product.product_type || handle.replace(/-/g, " ")).slice(0, 120),
+          collection: collectionLabel,
           description,
           pageUrl: `${origin}/products/${product.handle}`,
+          retag: true,
         });
       }
     }
@@ -318,7 +325,15 @@ function startImageImport(
 
 async function importOne(job: ImportJob, image: ShopifyImage, input: { tenantId: string; userId: string; userEmail: string; brandId: string; ip?: string | null }): Promise<void> {
   const originalName = `${image.origin === "csv-url" ? "csvurl" : "shopify"}:${image.imageUrl}`.slice(0, 200);
-  if (await get("SELECT 1 AS x FROM asset_versions WHERE tenant_id = ? AND original_name = ?", input.tenantId, originalName)) {
+  const existing = await get<{ asset_id: string }>(
+    "SELECT asset_id FROM asset_versions WHERE tenant_id = ? AND original_name = ?",
+    input.tenantId,
+    originalName,
+  );
+  if (existing) {
+    if (image.retag && image.collection) {
+      await run("UPDATE assets SET collection = ?, updated_at = ? WHERE id = ? AND tenant_id = ?", image.collection, nowIso(), existing.asset_id, input.tenantId);
+    }
     job.skippedExisting += 1;
     return;
   }
