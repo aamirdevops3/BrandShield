@@ -31,6 +31,8 @@ export function ShopifyImportModal({
   const { toast } = useToast();
   const [brandId, setBrandId] = useState(defaultBrandId ?? "");
   const [storeUrl, setStoreUrl] = useState("https://babyboofashion.com");
+  const [mode, setMode] = useState<"collection" | "csv">("collection");
+  const [collectionUrl, setCollectionUrl] = useState("https://www.babyboofashion.com/collections/best-sellers");
   const [file, setFile] = useState<File | null>(null);
   const [starting, setStarting] = useState(false);
   const [job, setJob] = useState<Job | null>(null);
@@ -65,17 +67,25 @@ export function ShopifyImportModal({
 
   const start = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!file) {
+    if (mode === "csv" && !file) {
       toast("Choose the Shopify product export (.csv).", "error");
       return;
     }
     setStarting(true);
     try {
-      const data = new FormData();
-      data.append("file", file);
-      data.append("brandId", brandId);
-      data.append("storeUrl", storeUrl);
-      const response = await upload<{ job: Job }>("/assets/import/shopify", data);
+      let response: { job: Job };
+      if (mode === "collection") {
+        response = await api<{ job: Job }>("/assets/import/collection", {
+          method: "POST",
+          body: { brandId, collectionUrl },
+        });
+      } else {
+        const data = new FormData();
+        data.append("file", file!);
+        data.append("brandId", brandId);
+        data.append("storeUrl", storeUrl);
+        response = await upload<{ job: Job }>("/assets/import/shopify", data);
+      }
       setJob(response.job);
     } catch (error) {
       toast(error instanceof ApiError ? error.message : "Could not start the import.", "error");
@@ -96,7 +106,7 @@ export function ShopifyImportModal({
       open={open}
       onClose={close}
       title="Import products from Shopify"
-      description="Adds every product image from a Shopify product export to the asset library. No crawling is involved."
+      description="Adds every product image from a public Shopify collection (or a product export) to the asset library as protected assets."
       footer={
         job ? (
           <Button onClick={close} disabled={running}>{running ? "Importing…" : "Done"}</Button>
@@ -134,21 +144,35 @@ export function ShopifyImportModal({
         </div>
       ) : (
         <form id="shopify-import" onSubmit={start} className="space-y-4">
-          <InfoNote tone="teal" title="How to get the file">
-            In Shopify admin open <strong>Products → Export</strong>, choose <strong>All products</strong> and <strong>CSV for Excel, Numbers, or other spreadsheet programs</strong>, then upload the file here. Re-importing later only adds new images.
-          </InfoNote>
+          <div className="flex gap-2 text-xs">
+            <Button type="button" tone={mode === "collection" ? "primary" : "secondary"} onClick={() => setMode("collection")}>Collection URL</Button>
+            <Button type="button" tone={mode === "csv" ? "primary" : "secondary"} onClick={() => setMode("csv")}>Shopify export (.csv)</Button>
+          </div>
+          {mode === "csv" && (
+            <InfoNote tone="teal" title="How to get the file">
+              In Shopify admin open <strong>Products → Export</strong>, choose <strong>All products</strong> and <strong>CSV for Excel, Numbers, or other spreadsheet programs</strong>, then upload the file here. Re-importing later only adds new images.
+            </InfoNote>
+          )}
           <Field label="Brand" htmlFor="shopify-brand">
             <select id="shopify-brand" required className="field" value={brandId} onChange={(event) => setBrandId(event.target.value)}>
               <option value="">Select brand…</option>
               {brands.map((brand) => <option key={brand.id} value={brand.id}>{brand.brand_name}</option>)}
             </select>
           </Field>
-          <Field label="Store website" htmlFor="shopify-store" hint="Used to record each product's page address (store/products/handle).">
-            <Input id="shopify-store" type="url" required value={storeUrl} onChange={(event) => setStoreUrl(event.target.value)} placeholder="https://babyboofashion.com" />
-          </Field>
-          <Field label="Shopify export (.csv)" htmlFor="shopify-file" hint="Up to 25 MB and 1,000 images per import.">
-            <input id="shopify-file" type="file" required accept=".csv,text/csv" className="field py-2 text-xs" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
-          </Field>
+          {mode === "collection" ? (
+            <Field label="Collection address" htmlFor="shopify-collection" hint="Every product image in this public collection becomes a protected asset. Re-importing only adds new images.">
+              <Input id="shopify-collection" type="url" required value={collectionUrl} onChange={(event) => setCollectionUrl(event.target.value)} placeholder="https://www.babyboofashion.com/collections/best-sellers" />
+            </Field>
+          ) : (
+            <>
+              <Field label="Store website" htmlFor="shopify-store" hint="Used to record each product's page address (store/products/handle).">
+                <Input id="shopify-store" type="url" required value={storeUrl} onChange={(event) => setStoreUrl(event.target.value)} placeholder="https://babyboofashion.com" />
+              </Field>
+              <Field label="Shopify export (.csv)" htmlFor="shopify-file" hint="Up to 25 MB and 1,000 images per import.">
+                <input id="shopify-file" type="file" required accept=".csv,text/csv" className="field py-2 text-xs" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
+              </Field>
+            </>
+          )}
         </form>
       )}
     </Modal>

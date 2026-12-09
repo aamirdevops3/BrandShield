@@ -16,7 +16,7 @@ import {
   MAX_IMAGE_BYTES,
 } from "../services/images";
 import { saveBuffer, fileSize, removeFile } from "../services/storage";
-import { getImportJob, startCsvUrlImport, startShopifyImport } from "../services/shopifyImport";
+import { getImportJob, startCollectionImport, startCsvUrlImport, startShopifyImport } from "../services/shopifyImport";
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_IMAGE_BYTES } });
@@ -269,6 +269,39 @@ router.post(
         });
       } catch (error) {
         throw badRequest(error instanceof Error ? error.message : "Could not read the export file.");
+      }
+      res.status(202).json({ job });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.post(
+  "/import/collection",
+  requireAuth,
+  requireTenant,
+  requirePermission("assets.manage"),
+  async (req, res, next) => {
+    try {
+      const body = parse(
+        z.object({ brandId: z.string().min(3), collectionUrl: z.string().trim().url().max(300) }),
+        { brandId: req.body?.brandId, collectionUrl: req.body?.collectionUrl },
+      );
+      const brand = await get<{ id: string }>("SELECT id FROM brands WHERE id = ? AND tenant_id = ?", body.brandId, req.tenant!.id);
+      if (!brand) throw badRequest("Select a brand that belongs to this organization.");
+      let job;
+      try {
+        job = await startCollectionImport({
+          tenantId: req.tenant!.id,
+          userId: req.user!.id,
+          userEmail: req.user!.email,
+          brandId: body.brandId,
+          collectionUrl: body.collectionUrl,
+          ip: clientIp(req),
+        });
+      } catch (error) {
+        throw badRequest(error instanceof Error ? error.message : "Could not read the collection.");
       }
       res.status(202).json({ job });
     } catch (error) {

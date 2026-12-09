@@ -183,6 +183,95 @@ function pruneJobs(): void {
 
 export const MAX_IMPORT_IMAGES = 1000;
 
+/* --------------------------- public collection import --------------------------- */
+
+interface CollectionProduct {
+  handle?: string;
+  title?: string;
+  body_html?: string;
+  product_type?: string;
+  variants?: { sku?: string }[];
+  images?: { src?: string; position?: number; alt?: string | null }[];
+}
+
+/** Parse a Shopify collection URL into its origin and handle, e.g. https://x.com/collections/best-sellers. */
+export function parseCollectionUrl(raw: string): { origin: string; handle: string } {
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    throw new Error("Enter the full collection address, e.g. https://www.example.com/collections/best-sellers");
+  }
+  const match = url.pathname.match(/\/collections\/([^/]+)/i);
+  if (!/^https?:$/.test(url.protocol) || !match) {
+    throw new Error("That does not look like a Shopify collection address (it should contain /collections/<name>).");
+  }
+  return { origin: url.origin, handle: decodeURIComponent(match[1]) };
+}
+
+/** Read every product image from a public Shopify collection via its products.json feed. */
+export async function fetchCollectionImages(collectionUrl: string): Promise<ShopifyImage[]> {
+  const { origin, handle } = parseCollectionUrl(collectionUrl);
+  const images: ShopifyImage[] = [];
+  const seen = new Set<string>();
+  for (let page = 1; page <= 20; page += 1) {
+    const feed = await fetchPublic(`${origin}/collections/${encodeURIComponent(handle)}/products.json?limit=250&page=${page}`, {
+      maxBytes: 8 * 1024 * 1024,
+      timeoutMs: 25_000,
+      accept: "application/json",
+    });
+    if (feed.status === 404) throw new Error("Collection not found. Check the address and that the collection is published.");
+    if (feed.status >= 400) throw new Error(`The store returned HTTP ${feed.status} for this collection.`);
+    let products: CollectionProduct[];
+    try {
+      products = (JSON.parse(feed.buffer.toString("utf8")) as { products?: CollectionProduct[] }).products ?? [];
+    } catch {
+      throw new Error("The store did not return a Shopify product feed for this collection.");
+    }
+    if (products.length === 0) break;
+    for (const product of products) {
+      if (!product.handle) continue;
+      const name = (product.title || product.handle).trim();
+      const sku = (product.variants ?? []).map((variant) => variant.sku?.trim()).find(Boolean) ?? "";
+      const description = stripHtml(product.body_html ?? "").slice(0, 1500);
+      for (const [index, image] of (product.images ?? []).entries()) {
+        const src = (image.src ?? "").trim();
+        if (!/^https?:\/\//i.test(src)) continue;
+        const dedupe = src.split("?")[0];
+        if (seen.has(dedupe)) continue;
+        seen.add(dedupe);
+        const position = image.position || index + 1;
+        images.push({
+          handle: product.handle,
+          title: (position > 1 ? `${name} (image ${position})` : name).slice(0, 160),
+          imageUrl: src,
+          position,
+          alt: (image.alt ?? "").trim(),
+          sku,
+          collection: (product.product_type || handle.replace(/-/g, " ")).slice(0, 120),
+          description,
+          pageUrl: `${origin}/products/${product.handle}`,
+        });
+      }
+    }
+    if (products.length < 250) break;
+  }
+  return images;
+}
+
+export async function startCollectionImport(input: {
+  tenantId: string;
+  userId: string;
+  userEmail: string;
+  brandId: string;
+  collectionUrl: string;
+  ip?: string | null;
+}): Promise<ImportJob> {
+  const images = await fetchCollectionImages(input.collectionUrl);
+  if (images.length === 0) throw new Error("No product images were found in this collection.");
+  return startImageImport(images, input);
+}
+
 export function startShopifyImport(input: {
   tenantId: string;
   userId: string;
@@ -196,6 +285,13 @@ export function startShopifyImport(input: {
   if (images.length === 0) {
     throw new Error("No product images were found in this file. Export products from Shopify (Products → Export → All products, CSV).");
   }
+  return startImageImport(images, input);
+}
+
+function startImageImport(
+  images: ShopifyImage[],
+  input: { tenantId: string; userId: string; userEmail: string; brandId: string; ip?: string | null },
+): ImportJob {
   pruneJobs();
   const capped = images.slice(0, MAX_IMPORT_IMAGES);
   const job: ImportJob = {
